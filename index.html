@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LKN Sistemes — Gestió de Comandes</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f5f4f0;
+    --surface: #ffffff;
+    --surface2: #f0efe9;
+    --border: #e0ddd4;
+    --border2: #c8c5bb;
+    --text: #1a1916;
+    --text2: #6b6860;
+    --text3: #9b9890;
+    --accent: #1a1916;
+    --accent-bg: #f0efe9;
+    --info: #1a5fa8;
+    --info-bg: #e8f0fb;
+    --info-border: #b5d0f0;
+    --warn: #a06010;
+    --warn-bg: #fef3e2;
+    --warn-border: #f5c870;
+    --success: #1a6e3a;
+    --success-bg: #e8f5ee;
+    --success-border: #8fd4aa;
+    --danger: #a02020;
+    --danger-bg: #fdeaea;
+    --radius: 8px;
+    --radius-lg: 12px;
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; font-size: 14px; line-height: 1.5; }
+
+  .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 1.5rem; height: 52px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 100; }
+  .topbar-logo { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+  .topbar-logo span { color: var(--text2); font-weight: 400; }
+  .topbar-right { display: flex; align-items: center; gap: 10px; }
+  .api-status { font-size: 12px; padding: 4px 10px; border-radius: 20px; border: 1px solid var(--border); background: var(--surface2); color: var(--text2); cursor: pointer; transition: all 0.15s; }
+  .api-status:hover { border-color: var(--border2); }
+  .api-status.ok { border-color: var(--success-border); background: var(--success-bg); color: var(--success); }
+
+  .main { max-width: 1600px; margin: 0 auto; padding: 1.5rem; }
+
+  .step { display: none; }
+  .step.active { display: block; }
+
+  /* API KEY MODAL */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 200; display: flex; align-items: center; justify-content: center; }
+  .modal-overlay.hidden { display: none; }
+  .modal { background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--border); padding: 1.5rem; width: 420px; max-width: 90vw; }
+  .modal h2 { font-size: 16px; font-weight: 600; margin-bottom: 0.5rem; }
+  .modal p { font-size: 13px; color: var(--text2); margin-bottom: 1rem; line-height: 1.6; }
+  .modal input { width: 100%; padding: 8px 12px; border: 1px solid var(--border2); border-radius: var(--radius); font-size: 13px; font-family: monospace; background: var(--surface2); color: var(--text); margin-bottom: 1rem; }
+  .modal input:focus { outline: none; border-color: var(--info); }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+  /* BUTTONS */
+  .btn { padding: 7px 16px; border-radius: var(--radius); border: 1px solid var(--border2); background: var(--surface); color: var(--text); font-size: 13px; cursor: pointer; transition: all 0.12s; font-family: inherit; }
+  .btn:hover { background: var(--surface2); }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--text); color: var(--surface); border-color: var(--text); }
+  .btn-primary:hover { opacity: 0.85; background: var(--text); }
+  .btn-success { background: var(--success-bg); color: var(--success); border-color: var(--success-border); font-weight: 500; }
+  .btn-success:hover { opacity: 0.85; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }
+  .btn-danger-ghost { background: none; border: none; color: var(--text3); cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 4px; }
+  .btn-danger-ghost:hover { color: var(--danger); background: var(--danger-bg); }
+
+  /* SCENARIO SELECTOR */
+  .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1.25rem; }
+  .sc-btn { padding: 0.875rem 1rem; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: all 0.15s; text-align: left; }
+  .sc-btn:hover { border-color: var(--border2); background: var(--surface2); }
+  .sc-btn.active { border: 2px solid var(--info); background: var(--info-bg); }
+  .sc-num { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text3); margin-bottom: 3px; }
+  .sc-btn.active .sc-num { color: var(--info); }
+  .sc-name { font-size: 13px; font-weight: 500; color: var(--text); }
+  .sc-desc { font-size: 12px; color: var(--text2); margin-top: 2px; }
+
+  /* COEF BOX */
+  .coef-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.875rem 1rem; margin-bottom: 1.25rem; display: none; }
+  .coef-box.visible { display: block; }
+  .coef-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .coef-row input { width: 90px; padding: 5px 8px; border: 1px solid var(--border2); border-radius: var(--radius); font-size: 13px; background: var(--surface2); color: var(--text); }
+  .coef-row input:focus { outline: none; border-color: var(--info); }
+  .coef-preview { font-size: 12px; color: var(--text2); }
+
+  /* DROPZONE */
+  .dropzone { border: 2px dashed var(--border2); border-radius: var(--radius-lg); padding: 2.5rem 1rem; text-align: center; cursor: pointer; transition: all 0.15s; background: var(--surface); }
+  .dropzone:hover, .dropzone.drag { border-color: var(--info); background: var(--info-bg); }
+  .dz-icon { font-size: 36px; margin-bottom: 0.75rem; }
+  .dz-title { font-size: 15px; font-weight: 500; margin-bottom: 0.25rem; }
+  .dz-sub { font-size: 13px; color: var(--text2); }
+
+  /* PROGRESS */
+  .progress-wrap { margin: 1rem 0; display: none; }
+  .progress-wrap.visible { display: block; }
+  .progress-bar { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .progress-fill { height: 100%; width: 0%; background: var(--info); border-radius: 2px; transition: width 0.3s ease; }
+  .progress-msg { font-size: 12px; color: var(--text2); text-align: center; margin-top: 6px; }
+
+  /* CARD */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  .card-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text3); margin-bottom: 0.75rem; }
+
+  /* FIELD GRID */
+  .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 3px; }
+  .field label { font-size: 11px; color: var(--text2); }
+  .field input, .field select, .field textarea {
+    padding: 6px 10px; border: 1px solid var(--border2); border-radius: var(--radius);
+    font-size: 13px; background: var(--surface2); color: var(--text); font-family: inherit;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--info); background: var(--surface); }
+
+  /* ADDR CHIPS */
+  .addr-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .addr-chip { font-size: 12px; padding: 4px 10px; border-radius: 20px; border: 1px solid var(--border); cursor: pointer; background: var(--surface2); color: var(--text2); transition: all 0.12s; }
+  .addr-chip:hover { border-color: var(--border2); }
+  .addr-chip.sel { border: 1.5px solid var(--info); background: var(--info-bg); color: var(--info); }
+
+  /* PETTINAROLI */
+  .pett-box { background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: var(--radius); padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
+  .pett-title { font-size: 12px; font-weight: 600; color: var(--warn); margin-bottom: 0.5rem; }
+  .pett-opts { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+  .radio-opt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .pett-input-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .pett-input-row input { width: 90px; padding: 4px 8px; border: 1px solid var(--border2); border-radius: var(--radius); font-size: 13px; background: var(--surface); color: var(--text); }
+  .pett-auto-msg { font-size: 12px; color: var(--warn); margin-top: 6px; }
+
+  /* LINES TABLE */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text3); padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  td input { width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; font-size: 13px; background: transparent; color: var(--text); font-family: inherit; }
+  td input:hover { border-color: var(--border); background: var(--surface2); }
+  td input:focus { outline: none; border-color: var(--info); background: var(--surface); }
+  .buy-price { font-weight: 500; color: var(--text); white-space: nowrap; }
+  .disc-val { font-size: 12px; color: var(--text2); }
+
+  /* SUMMARY */
+  .summary-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 13px; border-bottom: 1px solid var(--border); }
+  .summary-row:last-child { border-bottom: none; font-weight: 600; font-size: 14px; }
+
+  /* BADGE */
+  .badge { display: inline-block; font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 20px; margin-left: 6px; }
+  .badge-info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+  .badge-success { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+
+  /* ACTIONS BAR */
+  .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 1rem; }
+  .actions-note { font-size: 12px; color: var(--text2); flex: 1; }
+
+  /* DONE */
+  .done-wrap { text-align: center; padding: 2.5rem 1rem; }
+  .done-icon { font-size: 48px; margin-bottom: 1rem; }
+  .done-title { font-size: 18px; font-weight: 600; margin-bottom: 0.25rem; }
+  .done-sub { font-size: 13px; color: var(--text2); margin-bottom: 1.5rem; }
+
+  /* HEADER */
+  .step-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; }
+  .step-title { font-size: 16px; font-weight: 600; }
+
+  /* NOTICE */
+  .notice { font-size: 12px; color: var(--text2); background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 1rem; line-height: 1.6; }
+  .notice.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+
+  @media (max-width: 600px) {
+    .field-grid, .field-grid-3, .scenario-grid { grid-template-columns: 1fr; }
+    .main { padding: 1rem; }
+  }
+
+  /* HISTORY & MAP MODALS */
+  .modal-lg { width: 680px; max-width: 95vw; max-height: 85vh; overflow-y: auto; }
+  .hist-item { padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; transition: background 0.1s; }
+  .hist-item:hover { background: var(--surface2); }
+  .hist-item:last-child { border-bottom: none; }
+  .hist-date { font-size: 11px; color: var(--text3); }
+  .hist-client { font-size: 13px; font-weight: 500; }
+  .hist-detail { font-size: 12px; color: var(--text2); margin-top: 2px; }
+  .hist-search { width: 100%; padding: 8px 12px; border: 1px solid var(--border2); border-radius: var(--radius); font-size: 13px; margin-bottom: 10px; background: var(--surface2); color: var(--text); }
+  .hist-search:focus { outline: none; border-color: var(--info); }
+  .hist-empty { text-align: center; padding: 2rem; color: var(--text3); font-size: 13px; }
+  .map-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; align-items: center; }
+  .map-row:last-child { border-bottom: none; }
+  .map-header { font-weight: 600; color: var(--text3); text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
+  .map-count { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+  .save-map-bar { background: var(--info-bg); border: 1px solid var(--info-border); border-radius: var(--radius); padding: 8px 12px; margin-top: 8px; font-size: 12px; color: var(--info); display: flex; align-items: center; justify-content: space-between; }
+
+</style>
+</head>
+<body>
+
+<!-- API key ara viu al Worker de Cloudflare -->
+
+<!-- HISTORY MODAL -->
+<div class="modal-overlay hidden" id="modal-history">
+  <div class="modal modal-lg">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+      <h2>Historial de comandes</h2>
+      <button class="btn btn-sm" onclick="document.getElementById('modal-history').classList.add('hidden')">Tancar</button>
+    </div>
+    <input class="hist-search" id="hist-search" placeholder="Cerca per client, referència..." oninput="filterHistory()">
+    <div id="hist-list"></div>
+    <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn btn-sm" onclick="exportHistory()" title="Exportar CSV">📥 Exportar CSV</button>
+      <button class="btn btn-sm" style="color:var(--danger);" onclick="if(confirm('Esborrar tot l\'historial?')){saveHistory([]);kvSync.push('history');showHistoryModal();}">Esborrar tot</button>
+    </div>
+  </div>
+</div>
+
+<!-- CODE MAP MODAL -->
+<div class="modal-overlay hidden" id="modal-map">
+  <div class="modal modal-lg">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+      <h2>Taula de correspondències</h2>
+      <button class="btn btn-sm" onclick="document.getElementById('modal-map').classList.add('hidden')">Tancar</button>
+    </div>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:8px;">Correspondències entre codis de client i codis LKN. Es creen automàticament en aprovar comandes.</p>
+    <input class="hist-search" id="map-search" placeholder="Cerca per codi o client..." oninput="filterMap()">
+    <div class="map-count" id="map-count"></div>
+    <div id="map-list"></div>
+    <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn btn-sm" onclick="exportMap()">📥 Exportar CSV</button>
+      <button class="btn btn-sm" style="color:var(--danger);" onclick="if(confirm('Esborrar tota la taula de correspondències?')){saveCodeMap({});kvSync.push('codes');showMapModal();}">Esborrar tot</button>
+    </div>
+  </div>
+</div>
+
+<!-- STATS MODAL -->
+<div class="modal-overlay hidden" id="modal-stats">
+  <div class="modal modal-lg" style="max-height:90vh;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+      <h2>Anàlisi de comandes</h2>
+      <button class="btn btn-sm" onclick="document.getElementById('modal-stats').classList.add('hidden')">Tancar</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
+      <button class="btn btn-sm" id="tab-overview" onclick="showStatsTab('overview')" style="font-weight:600;">Resum</button>
+      <button class="btn btn-sm" id="tab-clients" onclick="showStatsTab('clients')">Per client</button>
+      <button class="btn btn-sm" id="tab-articles" onclick="showStatsTab('articles')">Per article</button>
+      <button class="btn btn-sm" id="tab-monthly" onclick="showStatsTab('monthly')">Mensual</button>
+    </div>
+    <div id="stats-content" style="min-height:300px;"></div>
+  </div>
+</div>
+
+<div class="topbar">
+  <div class="topbar-logo">LKN Sistemes <span>— Gestió de Comandes</span></div>
+  <div class="topbar-right">
+    <div class="api-status" id="stats-btn" onclick="showStatsModal()" title="Anàlisi i gràfics">📊 Anàlisi</div>
+    <div class="api-status" id="map-btn" onclick="showMapModal()" title="Taula de correspondències">🔗 Codis</div>
+    <div class="api-status" id="hist-btn" onclick="showHistoryModal()" title="Historial de comandes">📋 Historial</div>
+    <div class="api-status" id="sync-indicator" style="cursor:default;"><span id="sync-status">● Connectat</span></div>
+  </div>
+</div>
+
+<div class="main">
+
+  <!-- STEP 1: UPLOAD -->
+  <div class="step active" id="step-upload">
+    <div class="step-header">
+      <div class="step-title">Nova comanda</div>
+    </div>
+
+    <div class="scenario-grid" style="grid-template-columns: 1fr 1fr 1fr;">
+      <div class="sc-btn active" id="sc-btn-1" onclick="selectScenario(1)">
+        <div class="sc-num">Escenari 1</div>
+        <div class="sc-name">Control de costos — Terrendis</div>
+        <div class="sc-desc">Proveïdor fix</div>
+      </div>
+      <div class="sc-btn" id="sc-btn-2" onclick="selectScenario(2)">
+        <div class="sc-num">Escenari 2</div>
+        <div class="sc-name">Control de costos — Multi prov.</div>
+        <div class="sc-desc">Proveïdor per pestanya</div>
+      </div>
+      <div class="sc-btn" id="sc-btn-3" onclick="selectScenario(3)">
+        <div class="sc-num">Escenari 3</div>
+        <div class="sc-name">Control de costos — Multi prov.</div>
+        <div class="sc-desc">Proveïdor per pestanya (alt.)</div>
+      </div>
+      <div class="sc-btn" id="sc-btn-4" onclick="selectScenario(4)">
+        <div class="sc-num">Escenari 4</div>
+        <div class="sc-name">Agent comercial</div>
+        <div class="sc-desc">Preu tancat + coeficient</div>
+      </div>
+      <div class="sc-btn" id="sc-btn-5" onclick="selectScenario(5)">
+        <div class="sc-num">Escenari 5</div>
+        <div class="sc-name">Johnson Controls</div>
+        <div class="sc-desc">Preu tancat · Pettinaroli · Ports auto</div>
+      </div>
+    </div>
+
+    <div class="coef-box visible" id="excel-box">
+      <div class="card-label">Excel Control de Costos</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:8px;">Carrega l'Excel del control de costos per creuar preus i proveïdors automàticament.</div>
+      <input type="file" id="excel-input" accept=".xlsx,.xls,.csv" style="font-size:13px;">
+      <div id="excel-status" style="font-size:12px;margin-top:6px;color:var(--text3);"></div>
+    </div>
+
+    <div class="coef-box" id="coef-box">
+      <div class="card-label">Coeficient de compra</div>
+      <div class="coef-row">
+        <span style="font-size:13px;color:var(--text2);">Preu compra = preu venda ×</span>
+        <input type="number" id="coef-val" step="0.001" min="0.001" max="0.999" value="0.890" oninput="updateCoefPreview()">
+        <span class="coef-preview" id="coef-preview">= 89,0% del preu de venda</span>
+      </div>
+    </div>
+
+    <div class="dropzone" id="dropzone"
+      onclick="document.getElementById('file-input').click()"
+      ondragover="event.preventDefault();this.classList.add('drag')"
+      ondragleave="this.classList.remove('drag')"
+      ondrop="handleDrop(event)">
+      <div class="dz-icon">📄</div>
+      <div class="dz-title">Arrossega el PDF de la comanda aquí</div>
+      <div class="dz-sub">o clica per seleccionar el fitxer</div>
+    </div>
+    <input type="file" id="file-input" accept=".pdf" style="display:none" onchange="handleFile(this.files[0])">
+
+    <div class="progress-wrap" id="progress-wrap">
+      <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="progress-msg" id="progress-msg">Extraient dades del PDF...</div>
+    </div>
+  </div>
+
+  <!-- STEP 2: VALIDATE -->
+  <div class="step" id="step-validate">
+    <div class="step-header">
+      <div>
+        <span class="step-title">Validació</span>
+        <span class="badge" id="sc-badge">Escenari 1</span>
+      </div>
+      <button class="btn btn-sm" onclick="togglePdfPreview()" id="pdf-preview-btn" style="display:none;">👁 Veure PDF</button>
+      <button class="btn btn-sm" onclick="resetAll()">← Nova comanda</button>
+    </div>
+
+    <div id="pdf-preview-wrap" style="display:none;margin-bottom:1rem;">
+      <iframe id="pdf-preview-frame" style="width:100%;height:400px;border:1px solid var(--border);border-radius:var(--radius);"></iframe>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Capçalera de la comanda</div>
+      <div class="field-grid">
+        <div class="field"><label>Codi client A3</label><input type="text" id="v-code" placeholder="Codi a A3..."></div>
+        <div class="field"><label>Nom client</label><input type="text" id="v-name"></div>
+        <div class="field"><label>Referència comanda client</label><input type="text" id="v-ref"></div>
+        <div class="field"><label>Núm. pressupost LKN</label><input type="text" id="v-budget"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Adreça d'entrega</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:4px;">Detectada al PDF:</div>
+      <div style="font-size:13px;font-weight:500;margin-bottom:8px;" id="v-addr-detected">—</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:4px;">Selecciona l'opció:</div>
+      <div class="addr-chips">
+        <div class="addr-chip sel" id="addr-pdf" onclick="selectAddr('pdf',this)">Adreça del PDF</div>
+        <div class="addr-chip" id="addr-new" onclick="selectAddr('new',this)">+ Crear nova adreça a A3</div>
+      </div>
+    </div>
+
+    <div class="card" id="pett-card" style="display:none;">
+      <div class="card-label">Pettinaroli <span class="badge badge-warn">Preus especials</span></div>
+      <div class="pett-box">
+        <div class="pett-title">⚠ Indica l'escenari de preus per a Pettinaroli</div>
+        <div class="pett-opts">
+          <label class="radio-opt"><input type="radio" name="pett" value="net" onchange="setPettMode('net')"> Preu net (multiplicador)</label>
+          <label class="radio-opt"><input type="radio" name="pett" value="dto" onchange="setPettMode('dto')"> Descompte sobre preu venda</label>
+        </div>
+        <div class="pett-input-row" id="pett-net-row" style="display:none;">
+          <span style="font-size:13px;">Multiplicador:</span>
+          <input type="number" id="pett-mult" step="0.001" min="0.001" max="0.999" value="0.890" oninput="renderLines()">
+          <span style="font-size:12px;color:var(--text2);" id="pett-mult-preview"></span>
+        </div>
+        <div class="pett-input-row" id="pett-dto-row" style="display:none;">
+          <span style="font-size:13px;">Descompte:</span>
+          <select id="pett-dto-sel" onchange="renderLines()" style="padding:4px 8px;border:1px solid var(--border2);border-radius:var(--radius);font-size:13px;background:var(--surface);color:var(--text);">
+            <option value="5">5%</option>
+            <option value="6">6%</option>
+          </select>
+        </div>
+      </div>
+      <div class="pett-auto-msg" id="pett-auto-msg"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Línies de la comanda</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Codi article</th>
+              <th style="min-width:180px;">Descripció</th>
+              <th>Ut.</th>
+              <th>Unitats</th>
+              <th>Preu venda</th>
+              <th>Preu compra</th>
+              <th>Desc. %</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="lines-tbody"></tbody>
+        </table>
+      </div>
+      <div style="margin-top:8px;">
+        <button class="btn btn-sm" onclick="addLine()">+ Afegir línia</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Resum</div>
+      <div id="summary-content"></div>
+    </div>
+
+    <div class="notice">Revisa totes les dades. Un cop aprovat, podràs exportar el CSV per introduir a A3.</div>
+
+    <div class="actions">
+      <span class="actions-note" id="sc2-agent-note" style="display:none;">
+        Escenari 2 — coeficient: <strong id="coef-display">0.890</strong>
+      </span>
+      <button class="btn" onclick="resetAll()">Cancel·lar</button>
+      <button class="btn btn-success" onclick="approveOrder()">✓ Aprovar comanda</button>
+    </div>
+  </div>
+
+  <!-- STEP 3: DONE -->
+  <div class="step" id="step-done">
+    <div class="done-wrap">
+      <div class="done-icon">✓</div>
+      <div class="done-title">Comanda aprovada</div>
+      <div class="done-sub">Pots exportar el CSV per a A3 o processar una nova comanda</div>
+      <div class="card" style="text-align:left;" id="done-card"></div>
+      <div id="save-map-prompt" style="display:none;"></div>
+      <div style="margin-top:1.25rem;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <button class="btn" onclick="exportA3()">📥 Comanda venda</button>
+        <button class="btn" onclick="exportA3Compra()">📥 Comanda compra</button>
+        <button class="btn btn-primary" onclick="resetAll()">Nova comanda</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script>
+
+// ─── PETTINAROLI DB ──────────────────────────────────────
+const PETT_DB = []; // dades fora del repo
+
+
+function searchPettDB(code, desc) {
+  if (!code && !desc) return null;
+  // 1. Cerca exacta per Ref.Proveedor
+  if (code) {
+    const exact = PETT_DB.find(a => a.ref.toUpperCase() === code.toUpperCase());
+    if (exact) return { ...exact, match: 'ref' };
+  }
+  // 2. Cerca exacta per codi LKN
+  if (code) {
+    const lkn = PETT_DB.find(a => a.lkn.toUpperCase() === code.toUpperCase());
+    if (lkn) return { ...lkn, match: 'lkn' };
+  }
+  // 3. Cerca parcial per codi en descripció
+  if (code) {
+    const partial = PETT_DB.find(a => 
+      a.ref.toUpperCase().includes(code.toUpperCase()) ||
+      a.lkn.toUpperCase().includes(code.toUpperCase())
+    );
+    if (partial) return { ...partial, match: 'partial' };
+  }
+  // 4. Cerca per paraules clau de la descripció (mínim 2 paraules)
+  if (desc) {
+    const words = desc.toUpperCase().split(/\s+/).filter(w => w.length > 3);
+    if (words.length >= 2) {
+      const byDesc = PETT_DB.find(a => 
+        words.filter(w => a.desc.toUpperCase().includes(w)).length >= 2
+      );
+      if (byDesc) return { ...byDesc, match: 'desc' };
+    }
+  }
+  return null;
+}
+
+// ─── STATE ───────────────────────────────────────────────
+// API key ara viu al Worker — no cal al client
+let scenario = 1;
+let lines = [];
+let orderData = {};
+let pettMode = null;
+let selectedAddr = 'pdf';
+let loadInterval = null;
+
+const JCI = ['johnson controls españa','johnson controls portugal','jci españa','jci portugal'];
+const PETT5 = ['51l','52cet','bf2se'];
+const PETT6 = ['bf4se'];
+
+// ─── INIT ─────────────────────────────────────────────────
+window.onload = async () => {
+  selectScenario(1);
+  await kvSync.load();
+};
+
+// Funcions API key eliminades — la clau ara viu al Worker
+
+// ─── SCENARIO ────────────────────────────────────────────
+function selectScenario(n) {
+  scenario = n;
+  for (let i = 1; i <= 5; i++) {
+    document.getElementById('sc-btn-' + i).classList.toggle('active', n === i);
+  }
+  document.getElementById('coef-box').classList.toggle('visible', n === 4);
+  document.getElementById('excel-box').classList.toggle('visible', n >= 1 && n <= 3);
+}
+
+function updateCoefPreview() {
+  const v = parseFloat(document.getElementById('coef-val').value) || 0;
+  document.getElementById('coef-preview').textContent = `= ${(v*100).toFixed(1)}% del preu de venda`;
+}
+
+// ─── FILE HANDLING ────────────────────────────────────────
+function handleDrop(e) {
+  e.preventDefault();
+  document.getElementById('dropzone').classList.remove('drag');
+  const f = e.dataTransfer.files[0];
+  if (f && f.type === 'application/pdf') handleFile(f);
+}
+
+function handleFile(file) {
+  if (!file) return;
+  // API key ja no cal comprovar — viu al Worker
+  startProgress('Llegint el PDF...');
+  const reader = new FileReader();
+  reader.onload = e => { extractPDF(e.target.result.split(',')[1], file.name); };
+  reader.readAsDataURL(file);
+}
+
+function startProgress(msg) {
+  document.getElementById('progress-wrap').classList.add('visible');
+  document.getElementById('progress-msg').textContent = msg;
+  let w = 5;
+  clearInterval(loadInterval);
+  loadInterval = setInterval(() => {
+    w = Math.min(w + Math.random() * 12, 85);
+    document.getElementById('progress-fill').style.width = w + '%';
+  }, 350);
+}
+
+function stopProgress() {
+  clearInterval(loadInterval);
+  document.getElementById('progress-fill').style.width = '100%';
+  setTimeout(() => {
+    document.getElementById('progress-wrap').classList.remove('visible');
+    document.getElementById('progress-fill').style.width = '0%';
+  }, 500);
+}
+
+// ─── API CALL ─────────────────────────────────────────────
+async function extractPDF(b64, filename) {
+  const sys = `Ets un assistent d'extracció de dades de comandes de venda per a una empresa HVAC (LKN Sistemes).
+Extreu les dades de la comanda i retorna ÚNICAMENT un objecte JSON vàlid, sense cap text addicional, sense markdown, sense backticks.
+Format exacte:
+{
+  "client_name": "nom complet del client tal com apareix al document",
+  "order_ref": "número o referència de la comanda del client (busca: Pedido nº, Order, Comanda, CM/XXXXX, etc.)",
+  "budget_ref": "número de pressupost LKN si apareix (busca: oferta nº, pressupost, ref LKN, Nº Presupuesto Proveedor)",
+  "delivery_address": "adreça d'entrega completa si apareix explícitament al document",
+  "contact_person": "persona de contacte si apareix",
+  "lines": [
+    {
+      "code": "codi LKN de l'article seguint aquesta prioritat: 1) valor a Supplier Item Code o Código de material del proveedor, 2) valor després de s/ref:, ref:, referencia:, 3) codi alfanumèric de l'article. Mai usar el codi intern del client com a codi LKN.",
+      "client_code": "codi intern del client si apareix (el codi propi del client, diferent del s/ref)",
+      "description": "descripció completa de l'article",
+      "unit": "unitat de mesura si apareix (ut, m, kg, caixa, pack, joc, conjunt). Si no apareix, usar 'UN'",
+      "quantity": número,
+      "unit_price": número,
+      "discount": número (0 si no n'hi ha)
+    }
+  ]
+}
+IMPORTANT: Inclou NOMÉS línies d'article real amb preu > 0 i quantitat > 0. Ignora notes, observacions, condicions mediambientals i línies amb import 0. Per al camp code usa SEMPRE el codi després de s/ref: quan existeixi.`;
+
+  const maxRetries = 2;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      if (attempt > 1) {
+        document.getElementById('progress-msg').textContent = `Reintentant (intent ${attempt}/${maxRetries})...`;
+        await new Promise(r => setTimeout(r, 1500 * attempt));
+      }
+
+      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'claude-haiku-4-5-20251001',
+          max_tokens: 4096,
+          system: sys,
+          messages: [{ role: 'user', content: [
+            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+            { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
+          ]}]
+        })
+      });
+
+      if (!resp.ok) {
+        const err = await resp.json();
+        if (err.error && err.error.type === 'authentication_error') {
+          stopProgress();
+          alert('Error d\'autenticació API. Comprova la configuració del Worker.');
+          return;
+        }
+        lastError = err.error?.message || `HTTP ${resp.status}`;
+        if (attempt === maxRetries) throw new Error(lastError);
+        continue;
+      }
+
+      const data = await resp.json();
+      stopProgress();
+      const text = data.content.map(i => i.text || '').join('');
+      const clean = text.replace(/```json[\s\S]*?```|```[\s\S]*?```/g, t => t.replace(/```json|```/g, '')).trim();
+
+      let parsed;
+      try {
+        parsed = JSON.parse(clean);
+      } catch(parseErr) {
+        // Log raw response for diagnosis
+        console.error('Resposta crua de l\'API:', text);
+        lastError = 'JSON invàlid. Resposta crua:\n' + text.substring(0, 500);
+        if (attempt === maxRetries) {
+          stopProgress();
+          showExtractionError(lastError);
+          return;
+        }
+        continue;
+      }
+
+      // Store PDF blob for preview
+      window._pdfBlob = b64ToBlob(b64, 'application/pdf');
+      orderData = { ...parsed, scenario, coef: parseFloat(document.getElementById('coef-val').value) || 0.89, filename };
+      populateValidation();
+      return;
+    } catch(err) {
+      lastError = err.message;
+      if (attempt === maxRetries) {
+        stopProgress();
+        showExtractionError(lastError);
+        return;
+      }
+    }
+  }
+}
+
+function b64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type });
+}
+
+function showExtractionError(detail) {
+  const msg = 'Error en l\'extracció. Detalls:\n\n' + detail;
+  console.error(msg);
+  alert(msg);
+}
+
+// ─── POPULATE VALIDATION ──────────────────────────────────
+function populateValidation() {
+  document.getElementById('v-name').value = orderData.client_name || '';
+  // Auto-fill client A3 code from profile
+  const profile = getClientProfile(orderData.client_name);
+  document.getElementById('v-code').value = profile ? profile.a3Code : '';
+  if (profile && profile.a3Code) {
+    document.getElementById('v-code').style.background = 'var(--info-bg)';
+    document.getElementById('v-code').title = 'Omplert automàticament des del perfil del client';
+  } else {
+    document.getElementById('v-code').style.background = '';
+    document.getElementById('v-code').title = '';
+  }
+  // Auto-fill coef from profile for scenario 4
+  if (scenario === 4 && profile && profile.coef) {
+    document.getElementById('coef-val').value = profile.coef;
+    updateCoefPreview();
+    orderData.coef = profile.coef;
+  }
+  document.getElementById('v-ref').value = orderData.order_ref || '';
+  document.getElementById('v-budget').value = orderData.budget_ref || '';
+  document.getElementById('v-addr-detected').textContent = orderData.delivery_address || 'No detectada al PDF';
+
+  const badge = document.getElementById('sc-badge');
+  const scNames = { 1:'CC — Terrendis', 2:'CC — Multi prov. A', 3:'CC — Multi prov. B', 4:'Agent comercial', 5:'Johnson Controls' };
+  badge.textContent = 'Escenari ' + scenario + ' — ' + (scNames[scenario] || '');
+  badge.className = 'badge ' + (scenario === 4 ? 'badge-warn' : 'badge-info');
+
+  const sc2note = document.getElementById('sc2-agent-note');
+  sc2note.style.display = scenario === 4 ? 'block' : 'none';
+  document.getElementById('coef-display').textContent = orderData.coef;
+
+  // Escenari 3: JCI — ocultar bloc Pettinaroli (tot automàtic)
+  const isPett = scenario !== 5 && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI');
+  document.getElementById('pett-card').style.display = isPett ? 'block' : 'none';
+  if (isPett) checkPettAutoDiscount();
+
+  const normalizeUnit = u => {
+    const v = (u||'').toUpperCase().trim();
+    return ['EACH','EA','PCS','PC','PIEZA','UND','U'].includes(v) ? 'UN' : (v || 'UN');
+  };
+  lines = (orderData.lines || [])
+    .filter(l => l.quantity > 0 && l.unit_price > 0)
+    .map((l, i) => { l.unit = normalizeUnit(l.unit);
+      // Try to resolve code from mapping table
+      const mapped = resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
+      if (mapped && !l._pett_resolved) {
+        l._mapped = true;
+        l._original_code = l.code;
+        l.code = mapped;
+      }
+      return { ...l, id: i };
+    });
+
+  // Ports automàtics per Escenari 5 (JCI)
+  if (scenario === 5) {
+    const hasPortes = lines.some(l => (l.code||'').includes('PF-SER00009'));
+    if (!hasPortes) {
+      lines.push({ code: 'PF-SER00009', description: 'PORTES Paqueteria Zona C', quantity: 1, unit_price: 15.00, discount: 0, unit: 'UN', _ports: true });
+    }
+  }
+  renderLines();
+  renderSummary();
+  selectedAddr = 'pdf';
+  document.getElementById('addr-pdf').classList.add('sel');
+  document.getElementById('addr-new').classList.remove('sel');
+  showStep('step-validate');
+
+  // Show PDF preview button
+  if (window._pdfBlob) {
+    document.getElementById('pdf-preview-btn').style.display = '';
+  }
+
+  // Duplicate order warning
+  if (isDuplicateOrder(orderData.order_ref, orderData.client_name)) {
+    const notice = document.createElement('div');
+    notice.className = 'notice warn';
+    notice.textContent = '⚠ Atenció: Ja existeix una comanda amb la mateixa referència i client a l\'historial. Podria ser un duplicat.';
+    document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
+  }
+}
+
+function checkPettAutoDiscount() {
+  const cn = (orderData.client_name || '').toLowerCase();
+  const isJCI = JCI.some(j => cn.includes(j));
+  if (!isJCI) { document.getElementById('pett-auto-msg').textContent = ''; return; }
+  const linesArr = orderData.lines || [];
+  const has5 = linesArr.some(l => PETT5.some(g => (l.code+l.description).toUpperCase().includes(g.toUpperCase())));
+  const has6 = linesArr.some(l => PETT6.some(g => (l.code+l.description).toUpperCase().includes(g.toUpperCase())));
+  let msg = 'Client JCI detectat. ';
+  if (has5 && has6) msg += 'Gamma mixta — línies 51L/52CET/BF2SE: 5%, BF4SE: 6%.';
+  else if (has5) msg += 'Gamma 51L/52CET/BF2SE → descompte automàtic 5%.';
+  else if (has6) msg += 'Gamma BF4SE → descompte automàtic 6%.';
+  else msg += 'Selecciona l\'escenari manualment.';
+  document.getElementById('pett-auto-msg').textContent = msg;
+}
+
+// ─── PETT MODE ────────────────────────────────────────────
+function setPettMode(mode) {
+  pettMode = mode;
+  document.getElementById('pett-net-row').style.display = mode === 'net' ? 'flex' : 'none';
+  document.getElementById('pett-dto-row').style.display = mode === 'dto' ? 'flex' : 'none';
+  renderLines(); renderSummary();
+}
+
+// ─── LINES ────────────────────────────────────────────────
+function renderLines() {
+  const tbody = document.getElementById('lines-tbody');
+  tbody.innerHTML = '';
+  const isPett = scenario === 5 || (orderData.client_name||'').toUpperCase().includes('PETTINAROLI');
+  lines.forEach((l, i) => {
+    const bp = getBuyPrice(l);
+    const disc = getDiscount(l);
+    // Cerca a la DB Pettinaroli si escau
+    let pettMatch = null;
+    let codeStyle = 'min-width:90px;';
+    let codeTitle = l.client_code ? `Codi client: ${esc(l.client_code||'')}` : '';
+    if (l._mapped) {
+      codeStyle = 'min-width:90px;background:var(--info-bg);border-color:var(--info-border);color:var(--info);';
+      codeTitle = `Resolt automàticament des de la taula de correspondències (codi client: ${esc(l._original_code||l.client_code||'')})`;
+    }
+    if (isPett) {
+      if (!l._ports) pettMatch = searchPettDB(l.code, l.description);
+      if (pettMatch) {
+        // Actualitzar el codi LKN si no estava establert
+        if (!l._pett_resolved) { lines[i].code = pettMatch.lkn; lines[i].description = pettMatch.desc; lines[i]._pett_resolved = true; }
+        codeStyle = 'min-width:90px;background:var(--success-bg);border-color:var(--success-border);color:var(--success);';
+        codeTitle = `Trobat: ${pettMatch.lkn} (${pettMatch.match === 'ref' ? 'per ref. proveïdor' : pettMatch.match === 'desc' ? 'per descripció' : 'per codi LKN'})`;
+      } else {
+        codeStyle = 'min-width:90px;background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
+        codeTitle = 'Codi no trobat a la base de dades Pettinaroli — introdueix manualment';
+      }
+    }
+    // Price validation
+    let priceStyle = 'width:80px;';
+    let priceTitle = '';
+    if (l.unit_price > 0 && l.unit_price < 0.10) {
+      priceStyle += 'background:var(--danger-bg);border-color:var(--danger);color:var(--danger);';
+      priceTitle = '⚠ Preu molt baix — possible error d\'extracció';
+    } else if (l.unit_price > 10000) {
+      priceStyle += 'background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
+      priceTitle = '⚠ Preu molt alt — comprova el decimal';
+    }
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="color:var(--text3);font-size:11px;">${i+1}</td>
+      <td><input value="${esc((isPett && pettMatch ? pettMatch.lkn : l.code)||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;" style="${codeStyle}" title="${codeTitle}"></td>
+      <td><input value="${esc((isPett && pettMatch ? pettMatch.desc : l.description)||'')}" oninput="lines[${i}].description=this.value" style="min-width:500px;"></td>
+      <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
+      <td><input type="number" value="${l.quantity||0}" min="0" step="1" oninput="lines[${i}].quantity=parseFloat(this.value)||0;renderSummary()" style="width:65px;"></td>
+      <td><input type="text" inputmode="decimal" value="${(l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;updateBuyPrice(${i})" style="${priceStyle}" title="${priceTitle}"></td>
+      <td class="buy-price">${bp}</td>
+      <td class="disc-val">${disc}</td>
+      <td><button class="btn-danger-ghost" onclick="deleteLine(${i})">×</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function getJCIDiscount(code, desc) {
+  const s = ((code||'') + ' ' + (desc||'')).toUpperCase();
+  if (PETT6.some(g => s.includes(g.toUpperCase()))) return 6;
+  if (PETT5.some(g => s.includes(g.toUpperCase()))) return 5;
+  return 0;
+}
+
+function getBuyPrice(l) {
+  if (scenario === 4) return fmt(l.unit_price * orderData.coef) + ' €';
+  if (scenario === 5) {
+    if (l._ports) return '15,00 €';
+    const d = getJCIDiscount(l.code, l.description);
+    if (d > 0) return fmt(l.unit_price * (1 - d/100)) + ' € (-' + d + '%)';
+    return fmt(l.unit_price) + ' €';
+  }
+  if (pettMode === 'net') {
+    const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
+    return fmt(l.unit_price * m) + ' €';
+  }
+  if (pettMode === 'dto') {
+    const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
+    return fmt(l.unit_price * (1 - d/100)) + ' €';
+  }
+  return 'Automàtic A3';
+}
+
+function getDiscount(l) {
+  if (scenario === 4) return '—';
+  if (scenario === 5) {
+    if (l._ports) return '—';
+    const d = getJCIDiscount(l.code, l.description);
+    return d > 0 ? d + '%' : '0%';
+  }
+  if (pettMode === 'dto') return document.getElementById('pett-dto-sel').value + '%';
+  if (l.discount > 0) return l.discount + '%';
+  return '0%';
+}
+
+function updateBuyPrice(i) {
+  const l = lines[i];
+  const tbody = document.getElementById("lines-tbody");
+  const row = tbody.rows[i];
+  if (!row) return;
+  row.cells[5].textContent = getBuyPrice(l);
+  row.cells[5].className = "buy-price";
+  renderSummary();
+}
+
+function deleteLine(i) { lines.splice(i, 1); renderLines(); renderSummary(); }
+
+function addLine() {
+  lines.push({ code:'', description:'', quantity:1, unit_price:0, discount:0, id:Date.now() });
+  renderLines(); renderSummary();
+}
+
+// ─── SUMMARY ─────────────────────────────────────────────
+function renderSummary() {
+  const total = lines.reduce((s, l) => s + l.quantity * l.unit_price, 0);
+  document.getElementById('summary-content').innerHTML = `
+    <div class="summary-row"><span style="color:var(--text2);">Línies d'article</span><span>${lines.length}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Total venda (sense IVA)</span><span>${fmt(total)} €</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Adreça entrega</span><span>${selectedAddr === 'new' ? '⚠ Crear nova a A3' : 'Del PDF'}</span></div>
+    <div class="summary-row"><span>Proveïdor compra</span><span>${getSupplier()}</span></div>
+  `;
+}
+
+function getSupplier() {
+  if (scenario === 5) return 'Pettinaroli (2262)';
+  const cn = (orderData.client_name || '').toUpperCase();
+  if (cn.includes('PETTINAROLI')) return 'Pettinaroli (2262)';
+  return 'Assignat per article a A3';
+}
+
+// ─── ADDR ─────────────────────────────────────────────────
+function selectAddr(type, el) {
+  selectedAddr = type;
+  document.querySelectorAll('.addr-chip').forEach(c => c.classList.remove('sel'));
+  el.classList.add('sel');
+  renderSummary();
+}
+
+// ─── APPROVE ──────────────────────────────────────────────
+function approveOrder() {
+  const clientCode = document.getElementById('v-code').value.trim();
+  if (!clientCode) { alert('Introdueix el codi de client A3 abans d\'aprovar.'); document.getElementById('v-code').focus(); return; }
+  if (lines.length === 0) { alert('La comanda no té línies.'); return; }
+
+  const total = lines.reduce((s,l) => s + l.quantity * l.unit_price, 0);
+  document.getElementById('done-card').innerHTML = `
+    <div class="summary-row"><span style="color:var(--text2);">Client</span><span>${document.getElementById('v-name').value}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Codi A3</span><span>${clientCode}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Referència</span><span>${document.getElementById('v-ref').value}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Pressupost LKN</span><span>${document.getElementById('v-budget').value || '—'}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Línies</span><span>${lines.length} articles</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Total venda</span><span>${fmt(total)} €</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Adreça</span><span>${selectedAddr === 'new' ? 'Nova — crear a A3' : document.getElementById('v-addr-detected').textContent}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Escenari</span><span>${{1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'}[scenario] || scenario}</span></div>
+    <div style="margin-top:10px;padding:8px 10px;background:var(--success-bg);border:1px solid var(--success-border);border-radius:var(--radius);font-size:12px;color:var(--success);">
+      Comanda validada. Exporta el CSV de venda i/o compra per introduir a A3.
+    </div>
+  `;
+  // Save client profile (A3 code + coef)
+  const clientName = document.getElementById('v-name').value;
+  saveClientProfile(clientName, clientCode, scenario === 4 ? orderData.coef : null);
+
+  // Save to history
+  addToHistory({
+    date: new Date().toLocaleString('ca-ES'),
+    client: document.getElementById('v-name').value,
+    clientCode: clientCode,
+    ref: document.getElementById('v-ref').value,
+    budget: document.getElementById('v-budget').value,
+    lineCount: lines.length,
+    total: fmt(total),
+    scenario: scenario,
+    filename: orderData.filename || '',
+    lines: lines.map(l => ({ code: l.code||'', desc: (l.description||'').substring(0,60), qty: l.quantity, price: l.unit_price }))
+  });
+
+  // Check for new code mappings to save
+  const newMappings = [];
+  lines.forEach(l => {
+    const cc = l.client_code || l._original_code;
+    if (cc && l.code && cc !== l.code && !l._mapped) {
+      // User manually set this code — offer to save
+      const existing = resolveCodeFromMap(clientName, cc);
+      if (!existing || existing !== l.code) {
+        newMappings.push({ clientCode: cc, lknCode: l.code });
+      }
+    }
+  });
+
+  const prompt = document.getElementById('save-map-prompt');
+  if (newMappings.length > 0) {
+    let html = `<div class="save-map-bar" style="flex-direction:column;align-items:stretch;gap:6px;">
+      <div style="font-weight:500;">💡 ${newMappings.length} correspondència/es nova/es detectada/es</div>
+      <div style="font-size:11px;color:var(--text2);">Desar-les perquè en properes comandes de "${esc(clientName)}" els codis LKN s'omplin automàticament?</div>
+      <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px;">
+        <button class="btn btn-sm" onclick="this.parentElement.parentElement.parentElement.style.display='none'">No, gràcies</button>
+        <button class="btn btn-sm btn-success" onclick="saveNewMappings()">✓ Desar correspondències</button>
+      </div>
+    </div>`;
+    prompt.innerHTML = html;
+    prompt.style.display = 'block';
+    // Store temporarily for saving
+    window._pendingMappings = newMappings;
+    window._pendingClient = clientName;
+  } else {
+    prompt.style.display = 'none';
+  }
+
+  showStep('step-done');
+}
+
+function saveNewMappings() {
+  if (!window._pendingMappings) return;
+  window._pendingMappings.forEach(m => {
+    addToCodeMap(window._pendingClient, m.clientCode, m.lknCode);
+  });
+  document.getElementById('save-map-prompt').innerHTML = `<div class="save-map-bar" style="background:var(--success-bg);border-color:var(--success-border);color:var(--success);">
+    ✓ ${window._pendingMappings.length} correspondència/es desada/es correctament.
+  </div>`;
+  window._pendingMappings = null;
+}
+
+// ─── UTILS ────────────────────────────────────────────────
+function showStep(id) {
+  document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo(0, 0);
+}
+
+function togglePdfPreview() {
+  const wrap = document.getElementById('pdf-preview-wrap');
+  const btn = document.getElementById('pdf-preview-btn');
+  if (wrap.style.display === 'none') {
+    if (window._pdfBlob) {
+      const url = URL.createObjectURL(window._pdfBlob);
+      document.getElementById('pdf-preview-frame').src = url;
+    }
+    wrap.style.display = 'block';
+    btn.textContent = '✕ Tancar PDF';
+  } else {
+    wrap.style.display = 'none';
+    btn.textContent = '👁 Veure PDF';
+  }
+}
+
+function resetAll() {
+  lines = []; orderData = {}; pettMode = null; selectedAddr = 'pdf';
+  window._pendingMappings = null;
+  window._pdfBlob = null;
+  document.getElementById('file-input').value = '';
+  document.getElementById('progress-wrap').classList.remove('visible');
+  document.getElementById('save-map-prompt').style.display = 'none';
+  document.getElementById('pdf-preview-wrap').style.display = 'none';
+  document.getElementById('pdf-preview-btn').style.display = 'none';
+  document.getElementById('pdf-preview-btn').textContent = '👁 Veure PDF';
+  // Remove any duplicate warnings
+  document.querySelectorAll('#step-validate > .notice.warn').forEach(n => n.remove());
+  showStep('step-upload');
+}
+
+function fmt(n) { return (Math.round(n * 100) / 100).toFixed(2); }
+function esc(s) { return String(s).replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// ─── CLIENT PROFILES (Codi A3 + coeficient per client) ──
+function getClientProfiles() {
+  try { return JSON.parse(localStorage.getItem('lkn_client_profiles') || '{}'); } catch { return {}; }
+}
+function saveClientProfiles(p) { localStorage.setItem('lkn_client_profiles', JSON.stringify(p)); }
+
+function getClientProfile(name) {
+  if (!name) return null;
+  const profiles = getClientProfiles();
+  return profiles[name.toUpperCase().trim()] || null;
+}
+
+function saveClientProfile(name, a3Code, coef) {
+  if (!name) return;
+  const profiles = getClientProfiles();
+  const key = name.toUpperCase().trim();
+  profiles[key] = { a3Code: a3Code || '', coef: coef || null, lastUsed: new Date().toISOString() };
+  saveClientProfiles(profiles);
+}
+
+// ─── CODE MAPPING (Millora 1) ────────────────────────────
+function getCodeMap() {
+  try { return JSON.parse(localStorage.getItem('lkn_code_map') || '{}'); } catch { return {}; }
+}
+function saveCodeMap(map) { localStorage.setItem('lkn_code_map', JSON.stringify(map)); }
+
+function resolveCodeFromMap(clientName, clientCode) {
+  if (!clientCode) return null;
+  const map = getCodeMap();
+  const key = (clientName || '').toUpperCase().trim() + '|' + clientCode.toUpperCase().trim();
+  if (map[key]) return map[key];
+  // Also try without client name (global mapping)
+  const globalKey = '*|' + clientCode.toUpperCase().trim();
+  return map[globalKey] || null;
+}
+
+function addToCodeMap(clientName, clientCode, lknCode) {
+  if (!clientCode || !lknCode) return;
+  const map = getCodeMap();
+  const key = (clientName || '').toUpperCase().trim() + '|' + clientCode.toUpperCase().trim();
+  map[key] = lknCode;
+  saveCodeMap(map);
+}
+
+function showMapModal() {
+  document.getElementById('map-search').value = '';
+  renderMapList('');
+  document.getElementById('modal-map').classList.remove('hidden');
+}
+
+function filterMap() { renderMapList(document.getElementById('map-search').value); }
+
+function renderMapList(query) {
+  const map = getCodeMap();
+  const entries = Object.entries(map);
+  const q = (query || '').toUpperCase();
+  const filtered = entries.filter(([k, v]) => !q || k.includes(q) || v.toUpperCase().includes(q));
+  document.getElementById('map-count').textContent = `${filtered.length} de ${entries.length} correspondències`;
+
+  if (filtered.length === 0) {
+    document.getElementById('map-list').innerHTML = '<div class="hist-empty">Cap correspondència trobada.</div>';
+    return;
+  }
+  let html = '<div class="map-row map-header"><span>Client</span><span>Codi client</span><span>Codi LKN</span><span></span></div>';
+  filtered.forEach(([k, v]) => {
+    const [client, code] = k.split('|');
+    html += `<div class="map-row">
+      <span style="font-size:11px;color:var(--text2);">${esc(client === '*' ? '(global)' : client)}</span>
+      <span>${esc(code)}</span>
+      <span style="font-weight:500;">${esc(v)}</span>
+      <button class="btn-danger-ghost" onclick="deleteMapEntry('${esc(k)}')" title="Esborrar">×</button>
+    </div>`;
+  });
+  document.getElementById('map-list').innerHTML = html;
+}
+
+function deleteMapEntry(key) {
+  const map = getCodeMap();
+  delete map[key];
+  saveCodeMap(map);
+  filterMap();
+}
+
+function exportMap() {
+  const map = getCodeMap();
+  let csv = 'Client,Codi Client,Codi LKN\n';
+  Object.entries(map).forEach(([k, v]) => {
+    const [client, code] = k.split('|');
+    csv += `"${client}","${code}","${v}"\n`;
+  });
+  downloadCSV(csv, 'lkn-correspondencies.csv');
+}
+
+// ─── ORDER HISTORY (Millora 2) ──────────────────────────
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem('lkn_order_history') || '[]'); } catch { return []; }
+}
+function saveHistory(h) { localStorage.setItem('lkn_order_history', JSON.stringify(h)); }
+
+function addToHistory(order) {
+  const h = getHistory();
+  h.unshift(order);
+  // Keep max 500 entries
+  if (h.length > 500) h.length = 500;
+  saveHistory(h);
+}
+
+function showHistoryModal() {
+  document.getElementById('hist-search').value = '';
+  renderHistoryList('');
+  document.getElementById('modal-history').classList.remove('hidden');
+}
+
+function filterHistory() { renderHistoryList(document.getElementById('hist-search').value); }
+
+function renderHistoryList(query) {
+  const h = getHistory();
+  const q = (query || '').toUpperCase();
+  const filtered = h.filter(o => !q ||
+    (o.client||'').toUpperCase().includes(q) ||
+    (o.ref||'').toUpperCase().includes(q) ||
+    (o.budget||'').toUpperCase().includes(q) ||
+    (o.filename||'').toUpperCase().includes(q)
+  );
+  if (filtered.length === 0) {
+    document.getElementById('hist-list').innerHTML = '<div class="hist-empty">Cap comanda a l\'historial.</div>';
+    return;
+  }
+  let html = '';
+  filtered.forEach((o, i) => {
+    const sc = {1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'}[o.scenario] || '—';
+    html += `<div class="hist-item">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;">
+        <span class="hist-client">${esc(o.client || '—')}</span>
+        <span class="hist-date">${esc(o.date || '—')}</span>
+      </div>
+      <div class="hist-detail">
+        Ref: ${esc(o.ref||'—')} · Pressupost: ${esc(o.budget||'—')} · ${o.lineCount||0} línies · ${o.total||'0.00'} € · ${sc}
+      </div>
+      <div class="hist-detail" style="color:var(--text3);">${esc(o.filename||'')}</div>
+    </div>`;
+  });
+  document.getElementById('hist-list').innerHTML = html;
+}
+
+function exportHistory() {
+  const h = getHistory();
+  if (!h.length) { alert('L\'historial és buit.'); return; }
+  let csv = 'Data,Client,Codi A3,Referencia,Pressupost,Linies,Total,Escenari,Fitxer\n';
+  h.forEach(o => {
+    csv += `"${o.date}","${o.client}","${o.clientCode||''}","${o.ref}","${o.budget}",${o.lineCount},"${o.total}","${o.scenario}","${o.filename}"\n`;
+  });
+  downloadCSV(csv, 'lkn-historial-comandes.csv');
+}
+
+function downloadCSV(content, filename) {
+  const blob = new Blob(['\ufeff' + content], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+}
+
+// ─── EXPORT A3-READY (Millora 3) ────────────────────────
+function exportA3() {
+  const clientCode = document.getElementById('v-code').value.trim();
+  const clientName = document.getElementById('v-name').value.trim();
+  const orderRef = document.getElementById('v-ref').value.trim();
+  const budgetRef = document.getElementById('v-budget').value.trim();
+  const addr = selectedAddr === 'new' ? 'NOVA' : (document.getElementById('v-addr-detected').textContent || '');
+  const date = new Date().toLocaleDateString('es-ES');
+  const supplier = getSupplier();
+
+  let csv = '# COMANDA DE VENDA - LKN Sistemes\n';
+  csv += `# Data:;${date}\n`;
+  csv += `# Client:;${clientCode};${clientName}\n`;
+  csv += `# Referència client:;${orderRef}\n`;
+  csv += `# Pressupost LKN:;${budgetRef}\n`;
+  csv += `# Adreça entrega:;${addr}\n`;
+  csv += `# Escenari:;${{1:'CC — Terrendis',2:'CC — Multi prov. A',3:'CC — Multi prov. B',4:'Agent comercial',5:'Johnson Controls'}[scenario]}\n`;
+  csv += `# Proveïdor compra:;${supplier}\n`;
+  csv += '#\n';
+
+  csv += 'Artículo;Descripción;Ud.;Unidades;Precio venda;Base\n';
+  lines.forEach(l => {
+    const base = (l.quantity * l.unit_price).toFixed(2);
+    csv += `${l.code||''};${(l.description||'').replace(/;/g,',')};${l.unit||'UN'};${l.quantity};${l.unit_price.toFixed(2)};${base}\n`;
+  });
+
+  const total = lines.reduce((s, l) => s + l.quantity * l.unit_price, 0);
+  csv += `;;;;;;${total.toFixed(2)}\n`;
+
+  const filename = `A3_VENDA_${clientCode || 'comanda'}_${orderRef || date.replace(/\//g,'-')}.csv`;
+  downloadCSV(csv, filename);
+}
+
+function exportA3Compra() {
+  const clientCode = document.getElementById('v-code').value.trim();
+  const clientName = document.getElementById('v-name').value.trim();
+  const orderRef = document.getElementById('v-ref').value.trim();
+  const budgetRef = document.getElementById('v-budget').value.trim();
+  const date = new Date().toLocaleDateString('es-ES');
+  const supplier = getSupplier();
+  const supplierCode = getSupplierCode();
+
+  let csv = '# COMANDA DE COMPRA - LKN Sistemes\n';
+  csv += `# Data:;${date}\n`;
+  csv += `# Proveïdor:;${supplierCode};${supplier}\n`;
+  csv += `# Client destí:;${clientCode};${clientName}\n`;
+  csv += `# Referència client:;${orderRef}\n`;
+  csv += `# Pressupost LKN:;${budgetRef}\n`;
+  csv += '#\n';
+
+  const isJCI5 = scenario === 5;
+  if (isJCI5) {
+    csv += 'Artículo;Descripción;Ud.;Unidades;Precio;Dto. %;Total compra\n';
+  } else {
+    csv += 'Artículo;Descripción;Ud.;Unidades;Precio compra;Base compra\n';
+  }
+  let totalCompra = 0;
+  lines.forEach(l => {
+    if (l._ports) return; // Mai portes a la comanda de compra
+    if (isJCI5) {
+      const dto = getJCIDiscount(l.code, l.description);
+      const totalLinia = (l.quantity * l.unit_price * (1 - dto/100)).toFixed(2);
+      totalCompra += parseFloat(totalLinia);
+      csv += `${l.code||''};${(l.description||'').replace(/;/g,',')};${l.unit||'UN'};${l.quantity};${l.unit_price.toFixed(2)};${dto}%;${totalLinia}\n`;
+    } else {
+      const buyUnit = getLineBuyPrice(l);
+      const baseCompra = (l.quantity * buyUnit).toFixed(2);
+      totalCompra += l.quantity * buyUnit;
+      csv += `${l.code||''};${(l.description||'').replace(/;/g,',')};${l.unit||'UN'};${l.quantity};${buyUnit.toFixed(2)};${baseCompra}\n`;
+    }
+  });
+
+  const colsTot = isJCI5 ? ';;;;;;' : ';;;;;;';
+  csv += `${colsTot}${totalCompra.toFixed(2)}\n`;
+
+  const filename = `A3_COMPRA_${supplierCode || 'prov'}_${orderRef || date.replace(/\//g,'-')}.csv`;
+  downloadCSV(csv, filename);
+}
+
+function getSupplierCode() {
+  if (scenario === 5) return '2262';
+  const cn = (orderData.client_name || '').toUpperCase();
+  if (cn.includes('PETTINAROLI')) return '2262';
+  return '';
+}
+
+function getLineBuyPrice(l) {
+  if (scenario === 4) return l.unit_price * orderData.coef;
+  if (scenario === 5) {
+    if (l._ports) return 15;
+    const d = getJCIDiscount(l.code, l.description);
+    return d > 0 ? l.unit_price * (1 - d/100) : l.unit_price;
+  }
+  if (pettMode === 'net') {
+    const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
+    return l.unit_price * m;
+  }
+  if (pettMode === 'dto') {
+    const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
+    return l.unit_price * (1 - d/100);
+  }
+  return l.unit_price;
+}
+
+function getLineDtoPercent(l) {
+  if (scenario === 4) return 0;
+  if (scenario === 5) {
+    if (l._ports) return 0;
+    return getJCIDiscount(l.code, l.description);
+  }
+  if (pettMode === 'dto') return parseInt(document.getElementById('pett-dto-sel').value) || 5;
+  return l.discount || 0;
+}
+
+// ═══════════════════════════════════════════════════════════
+// KV SYNC — Sincronització amb Cloudflare KV
+// ═══════════════════════════════════════════════════════════
+const KV_URL = 'https://lkn-proxy.ffontsere.workers.dev/kv';
+const KV_AUTH = ''; // <-- POSA AQUÍ el teu AUTH_TOKEN (el mateix que al Worker)
+
+const kvSync = {
+  // Carregar totes les dades des de KV al iniciar
+  async load() {
+    const indicator = document.getElementById('sync-status');
+    const indicatorEl = document.getElementById('sync-indicator');
+    try {
+      if (indicator) indicator.textContent = 'Sincronitzant...';
+      const keys = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles' };
+      for (const [kvKey, lsKey] of Object.entries(keys)) {
+        try {
+          const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.value !== null) {
+              // KV té dades — usar-les (prioritat KV)
+              localStorage.setItem(lsKey, JSON.stringify(data.value));
+            } else {
+              // KV buit — pujar localStorage actual a KV (migració)
+              const local = localStorage.getItem(lsKey);
+              if (local) {
+                await fetch(`${KV_URL}/${kvKey}`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
+                  body: local,
+                });
+              }
+            }
+          }
+        } catch (e) { console.warn('KV sync ' + kvKey + ':', e); }
+      }
+      if (indicator) indicator.textContent = '● Sincronitzat';
+      if (indicatorEl) { indicatorEl.className = 'api-status ok'; }
+      setTimeout(() => { if (indicator) indicator.textContent = '● Connectat'; }, 2000);
+    } catch (e) {
+      console.warn('KV sync error:', e);
+      if (indicator) indicator.textContent = '● Offline';
+    }
+  },
+
+  // Pujar una clau específica a KV (cridar després de cada escriptura)
+  async push(kvKey) {
+    const keyMap = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles' };
+    const lsKey = keyMap[kvKey];
+    if (!lsKey) return;
+    const data = localStorage.getItem(lsKey);
+    if (!data) return;
+    try {
+      await fetch(`${KV_URL}/${kvKey}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
+        body: data,
+      });
+    } catch (e) { console.warn('KV push ' + kvKey + ':', e); }
+  },
+};
+
+// Enganxar sync a les funcions existents de desar
+const _origSaveCodeMap = saveCodeMap;
+saveCodeMap = function(map) { _origSaveCodeMap(map); kvSync.push('codes'); };
+
+const _origSaveHistory = saveHistory;
+saveHistory = function(h) { _origSaveHistory(h); kvSync.push('history'); };
+
+const _origSaveClientProfiles = saveClientProfiles;
+saveClientProfiles = function(p) { _origSaveClientProfiles(p); kvSync.push('clients'); };
+
+// ─── ANALYTICS (Gràfics per client i article) ──────────
+let statsChart1 = null, statsChart2 = null;
+const CHART_COLORS = ['#1a5fa8','#d97520','#1a6e3a','#a02020','#7c3aad','#0d7c8c','#c4a000','#c45d8a','#5a6e3a','#3a5fa0'];
+
+function showStatsModal() {
+  document.getElementById('modal-stats').classList.remove('hidden');
+  showStatsTab('overview');
+}
+
+function showStatsTab(tab) {
+  ['overview','clients','articles','monthly'].forEach(t => {
+    const btn = document.getElementById('tab-' + t);
+    if (btn) btn.style.fontWeight = t === tab ? '600' : '400';
+  });
+  if (statsChart1) { statsChart1.destroy(); statsChart1 = null; }
+  if (statsChart2) { statsChart2.destroy(); statsChart2 = null; }
+
+  const h = getHistory();
+  const container = document.getElementById('stats-content');
+
+  if (h.length === 0) {
+    container.innerHTML = '<div class="hist-empty">Sense dades. Aprova comandes per veure estadístiques.</div>';
+    return;
+  }
+
+  if (tab === 'overview') renderOverview(h, container);
+  else if (tab === 'clients') renderClients(h, container);
+  else if (tab === 'articles') renderArticles(h, container);
+  else if (tab === 'monthly') renderMonthly(h, container);
+}
+
+function renderOverview(h, el) {
+  const totalOrders = h.length;
+  const totalEur = h.reduce((s, o) => s + parseFloat(o.total || 0), 0);
+  const clients = new Set(h.map(o => (o.client||'').toUpperCase())).size;
+  const scDist = {};
+  h.forEach(o => { const s = o.scenario || '?'; scDist[s] = (scDist[s]||0) + 1; });
+
+  const scNames = {1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'};
+  const scLabels = Object.keys(scDist).map(k => scNames[k] || 'Esc. ' + k);
+  const scValues = Object.values(scDist);
+
+  el.innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:16px;">
+      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${totalOrders}</div><div style="font-size:12px;color:var(--text2);">Comandes</div></div>
+      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${clients}</div><div style="font-size:12px;color:var(--text2);">Clients</div></div>
+      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${totalEur.toLocaleString('ca-ES',{minimumFractionDigits:0,maximumFractionDigits:0})} €</div><div style="font-size:12px;color:var(--text2);">Volum total</div></div>
+    </div>
+    <div style="max-width:320px;margin:0 auto;"><canvas id="chart-sc"></canvas></div>`;
+
+  statsChart1 = new Chart(document.getElementById('chart-sc'), {
+    type: 'doughnut',
+    data: { labels: scLabels, datasets: [{ data: scValues, backgroundColor: CHART_COLORS.slice(0, scLabels.length) }] },
+    options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 12 } } }, title: { display: true, text: 'Distribució per escenari', font: { size: 14, weight: 500 } } } }
+  });
+}
+
+function renderClients(h, el) {
+  const byClient = {};
+  h.forEach(o => {
+    const c = (o.client || 'Desconegut').toUpperCase();
+    if (!byClient[c]) byClient[c] = { count: 0, total: 0 };
+    byClient[c].count++;
+    byClient[c].total += parseFloat(o.total || 0);
+  });
+  const sorted = Object.entries(byClient).sort((a,b) => b[1].total - a[1].total);
+  const top = sorted.slice(0, 15);
+
+  el.innerHTML = `
+    <div style="margin-bottom:12px;"><canvas id="chart-clients"></canvas></div>
+    <div class="card-label" style="margin-top:12px;">Detall per client</div>
+    <div style="max-height:200px;overflow-y:auto;">
+      <table style="width:100%;"><thead><tr><th>Client</th><th style="text-align:right;">Comandes</th><th style="text-align:right;">Total €</th></tr></thead>
+      <tbody>${sorted.map(([c, d]) => `<tr><td style="font-size:12px;">${esc(c)}</td><td style="text-align:right;">${d.count}</td><td style="text-align:right;font-weight:500;">${d.total.toLocaleString('ca-ES',{minimumFractionDigits:2})} €</td></tr>`).join('')}</tbody></table>
+    </div>`;
+
+  statsChart1 = new Chart(document.getElementById('chart-clients'), {
+    type: 'bar',
+    data: {
+      labels: top.map(([c]) => c.length > 20 ? c.substring(0,20) + '…' : c),
+      datasets: [{ label: 'Volum (€)', data: top.map(([,d]) => d.total), backgroundColor: '#1a5fa8' }]
+    },
+    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false }, title: { display: true, text: 'Top clients per volum', font: { size: 14, weight: 500 } } }, scales: { x: { ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
+  });
+}
+
+function renderArticles(h, el) {
+  const byArticle = {};
+  h.forEach(o => {
+    if (!o.lines) return;
+    o.lines.forEach(l => {
+      const code = l.code || '(sense codi)';
+      if (!byArticle[code]) byArticle[code] = { desc: l.desc || '', qty: 0, total: 0 };
+      byArticle[code].qty += l.qty || 0;
+      byArticle[code].total += (l.qty || 0) * (l.price || 0);
+    });
+  });
+  const sorted = Object.entries(byArticle).sort((a,b) => b[1].total - a[1].total);
+  const top = sorted.slice(0, 15);
+
+  if (sorted.length === 0) {
+    el.innerHTML = '<div class="hist-empty">Sense dades d\'articles. Les comandes antigues no inclouen detall de línies. Les properes comandes aprovades ja apareixeran aquí.</div>';
+    return;
+  }
+
+  el.innerHTML = `
+    <div style="margin-bottom:12px;"><canvas id="chart-articles"></canvas></div>
+    <div class="card-label" style="margin-top:12px;">Detall per article</div>
+    <div style="max-height:200px;overflow-y:auto;">
+      <table style="width:100%;"><thead><tr><th>Codi</th><th>Descripció</th><th style="text-align:right;">Ut.</th><th style="text-align:right;">Total €</th></tr></thead>
+      <tbody>${sorted.map(([c, d]) => `<tr><td style="font-size:11px;font-family:monospace;">${esc(c)}</td><td style="font-size:11px;">${esc(d.desc)}</td><td style="text-align:right;">${d.qty}</td><td style="text-align:right;font-weight:500;">${d.total.toLocaleString('ca-ES',{minimumFractionDigits:2})} €</td></tr>`).join('')}</tbody></table>
+    </div>`;
+
+  statsChart1 = new Chart(document.getElementById('chart-articles'), {
+    type: 'bar',
+    data: {
+      labels: top.map(([c]) => c.length > 18 ? c.substring(0,18) + '…' : c),
+      datasets: [{ label: 'Volum (€)', data: top.map(([,d]) => d.total), backgroundColor: '#d97520' }]
+    },
+    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false }, title: { display: true, text: 'Top articles per volum', font: { size: 14, weight: 500 } } }, scales: { x: { ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
+  });
+}
+
+function renderMonthly(h, el) {
+  const byMonth = {};
+  h.forEach(o => {
+    // Parse "dd/mm/yyyy" or "dd/m/yy hh:mm:ss" format
+    const parts = (o.date || '').split(/[\s,/]+/);
+    if (parts.length >= 3) {
+      let m = parseInt(parts[1]);
+      let y = parseInt(parts[2]);
+      if (y < 100) y += 2000;
+      if (m >= 1 && m <= 12 && y >= 2020) {
+        const key = y + '-' + String(m).padStart(2, '0');
+        if (!byMonth[key]) byMonth[key] = { count: 0, total: 0 };
+        byMonth[key].count++;
+        byMonth[key].total += parseFloat(o.total || 0);
+      }
+    }
+  });
+  const sorted = Object.entries(byMonth).sort((a,b) => a[0].localeCompare(b[0]));
+  const monthNames = ['Gen','Feb','Mar','Abr','Mai','Jun','Jul','Ago','Set','Oct','Nov','Des'];
+
+  if (sorted.length === 0) {
+    el.innerHTML = '<div class="hist-empty">Sense dades mensuals suficients.</div>';
+    return;
+  }
+
+  el.innerHTML = '<canvas id="chart-monthly" style="margin-bottom:12px;"></canvas><canvas id="chart-monthly2"></canvas>';
+
+  const labels = sorted.map(([k]) => { const [y,m] = k.split('-'); return monthNames[parseInt(m)-1] + ' ' + y; });
+
+  statsChart1 = new Chart(document.getElementById('chart-monthly'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ label: 'Comandes', data: sorted.map(([,d]) => d.count), backgroundColor: '#1a6e3a' }]
+    },
+    options: { responsive: true, plugins: { title: { display: true, text: 'Comandes per mes', font: { size: 14, weight: 500 } } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+  });
+
+  statsChart2 = new Chart(document.getElementById('chart-monthly2'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{ label: 'Volum (€)', data: sorted.map(([,d]) => d.total), borderColor: '#1a5fa8', backgroundColor: 'rgba(26,95,168,0.1)', fill: true, tension: 0.3 }]
+    },
+    options: { responsive: true, plugins: { title: { display: true, text: 'Volum mensual (€)', font: { size: 14, weight: 500 } } }, scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
+  });
+}
+
+// ─── CHECK FOR DUPLICATE ORDER ──────────────────────────
+function isDuplicateOrder(ref, client) {
+  if (!ref) return false;
+  const h = getHistory();
+  return h.some(o => o.ref === ref && (o.client||'').toUpperCase() === (client||'').toUpperCase());
+}
+</script>
+</body>
+</html>
