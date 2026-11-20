@@ -283,27 +283,17 @@
 
     <div class="scenario-grid" style="grid-template-columns: 1fr 1fr 1fr;">
       <div class="sc-btn active" id="sc-btn-1" onclick="selectScenario(1)">
-        <div class="sc-num">Escenari 1</div>
-        <div class="sc-name">Control de costos — Terrendis</div>
-        <div class="sc-desc">Proveïdor fix</div>
-      </div>
-      <div class="sc-btn" id="sc-btn-2" onclick="selectScenario(2)">
-        <div class="sc-num">Escenari 2</div>
-        <div class="sc-name">Control de costos — Multi prov.</div>
-        <div class="sc-desc">Proveïdor per pestanya</div>
-      </div>
-      <div class="sc-btn" id="sc-btn-3" onclick="selectScenario(3)">
-        <div class="sc-num">Escenari 3</div>
-        <div class="sc-name">Control de costos — Multi prov.</div>
-        <div class="sc-desc">Proveïdor per pestanya (alt.)</div>
+        <div class="sc-num">Excel</div>
+        <div class="sc-name">Control de costos</div>
+        <div class="sc-desc">Preus de venda i compra de l'Excel</div>
       </div>
       <div class="sc-btn" id="sc-btn-4" onclick="selectScenario(4)">
-        <div class="sc-num">Escenari 4</div>
+        <div class="sc-num">PDF</div>
         <div class="sc-name">Agent comercial</div>
         <div class="sc-desc">Preu tancat + coeficient</div>
       </div>
       <div class="sc-btn" id="sc-btn-5" onclick="selectScenario(5)">
-        <div class="sc-num">Escenari 5</div>
+        <div class="sc-num">PDF</div>
         <div class="sc-name">Johnson Controls</div>
         <div class="sc-desc">Preu tancat · Pettinaroli · Ports auto</div>
       </div>
@@ -560,13 +550,26 @@ window.onload = async () => {
 // Funcions API key eliminades — la clau ara viu al Worker
 
 // ─── SCENARIO ────────────────────────────────────────────
+// Modes de treball. Els antics escenaris 1, 2 i 3 (Control de costos) eren
+// idèntics al codi i s'han fusionat en el mode 1. Els valors 2 i 3 només
+// poden aparèixer en comandes antigues de l'historial: normSc() els tradueix.
+const SC_BUTTONS = [1, 4, 5];
+const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls' };
+function normSc(n) { n = Number(n); return (n === 2 || n === 3) ? 1 : n; }
+function scName(n) { return SC_NAMES[normSc(n)] || String(n); }
+function isCC()    { return normSc(scenario) === 1; }
+function isAgent() { return scenario === 4; }
+function isJCI()   { return scenario === 5; }
+
 function selectScenario(n) {
+  n = normSc(n);
   scenario = n;
-  for (let i = 1; i <= 5; i++) {
-    document.getElementById('sc-btn-' + i).classList.toggle('active', n === i);
-  }
+  SC_BUTTONS.forEach(i => {
+    const btn = document.getElementById('sc-btn-' + i);
+    if (btn) btn.classList.toggle('active', n === i);
+  });
   document.getElementById('coef-box').classList.toggle('visible', n === 4);
-  document.getElementById('excel-box').classList.toggle('visible', n >= 1 && n <= 3);
+  document.getElementById('excel-box').classList.toggle('visible', n === 1);
   updateDropzoneText();
   // Netejar Excel carregat si es canvia a escenari sense CC
   if (n >= 4) {
@@ -611,8 +614,8 @@ function handleDropMain(e) {
   document.getElementById('dropzone').classList.remove('drag');
   const f = e.dataTransfer.files[0];
   if (!f) return;
-  if (scenario >= 1 && scenario <= 3) {
-    // Escenaris CC: acceptar Excel
+  if (isCC()) {
+    // Control de costos: acceptar Excel
     if (f.name.match(/\.xlsx?$/i)) { readExcelCC(f); return; }
     alert('Per a escenaris CC, arrossega un fitxer Excel (.xlsx)');
   } else {
@@ -624,7 +627,7 @@ function handleDropMain(e) {
 function handleFile(file) {
   if (!file) return;
   // Escenaris 1-3: llegir l'Excel CC directament (sense PDF)
-  if (scenario >= 1 && scenario <= 3 && window._ccWorkbook) {
+  if (isCC() && window._ccWorkbook) {
     processExcelCC(file.name);
     return;
   }
@@ -635,7 +638,7 @@ function handleFile(file) {
 }
 
 function onDropzoneClick() {
-  if (scenario >= 1 && scenario <= 3) {
+  if (isCC()) {
     if (!window._ccWorkbook) {
       document.getElementById('excel-file-input').click();
     } else {
@@ -647,7 +650,7 @@ function onDropzoneClick() {
 }
 
 function updateDropzoneText() {
-  if (scenario >= 1 && scenario <= 3) {
+  if (isCC()) {
     document.getElementById('dz-icon').textContent = '📊';
     if (window._ccWorkbook) {
       document.getElementById("dz-title").textContent = "Clica per processar Excel carregat";
@@ -920,8 +923,7 @@ function populateValidation() {
   document.getElementById('v-addr-detected').textContent = orderData.delivery_address || 'No detectada al PDF';
 
   const badge = document.getElementById('sc-badge');
-  const scNames = { 1:'CC — Terrendis', 2:'CC — Multi prov. A', 3:'CC — Multi prov. B', 4:'Agent comercial', 5:'Johnson Controls' };
-  badge.textContent = 'Escenari ' + scenario + ' — ' + (scNames[scenario] || '');
+  badge.textContent = scName(scenario);
   badge.className = 'badge ' + (scenario === 4 ? 'badge-warn' : 'badge-info');
 
   // ── SC4 COEF CARD — PRESERVED FEATURE — do not remove ──
@@ -1168,86 +1170,65 @@ function getJCIDiscount(code, desc) {
   return 0;
 }
 
-function getBuyPrice(l) {
-  if (scenario >= 1 && scenario <= 3) {
-    if (l.buy_price > 0) return fmt(l.buy_price) + ' €';
-    return '—';
+// ── PREU DE COMPRA — FUNCIÓ ÚNICA: buyInfo() — PRESERVED FEATURE — do not remove ──
+// Tota la lògica de "quin és el preu de compra d'una línia" viu AQUÍ i només aquí.
+// getBuyPrice / getBuyPriceNum / getDiscount / getLineBuyPrice són vistes
+// d'aquest resultat (text de pantalla, número, % i valor d'export).
+// Per afegir un apartat nou (tarifa fixa, recompra…) s'afegeix una regla aquí.
+// Retorna { rule, unit, dto }:
+//   rule: 'file' | 'coef' | 'jci' | 'ports' | 'pett-net' | 'pett-dto' | 'auto'
+//   unit: preu de compra unitari, o null si no es coneix
+//   dto:  % de descompte JCI aplicat (0 si no n'hi ha)
+function buyInfo(l) {
+  const sell = l.unit_price || 0;
+  if (isCC()) {
+    return { rule: 'file', unit: l.buy_price > 0 ? l.buy_price : null, dto: 0 };
   }
-  if (scenario === 4) {
-    if (isPortsLine(l)) return fmt(l.unit_price || 0) + ' €';
-    const c = getSc4Coef(); // orderData.coef és la font única de veritat
-    return fmt(l.unit_price * c) + ' €';
+  if (isAgent()) {
+    if (isPortsLine(l)) return { rule: 'ports', unit: sell, dto: 0 };
+    // orderData.coef és la font única de veritat (via getSc4Coef)
+    return { rule: 'coef', unit: sell * getSc4Coef(), dto: 0 };
   }
-  if (scenario === 5) {
-    if (isPortsLine(l)) return '15,00 €';
+  if (isJCI()) {
+    if (isPortsLine(l)) return { rule: 'ports', unit: 15.00, dto: 0 };
     const d = getJCIDiscount(l.code, l.description);
-    if (d > 0) return fmt(l.unit_price * (1 - d/100)) + ' € (-' + d + '%)';
-    return fmt(l.unit_price) + ' €';
+    return { rule: 'jci', unit: d > 0 ? sell * (1 - d/100) : sell, dto: d };
   }
   if (pettMode === 'net') {
     const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
-    return fmt(l.unit_price * m) + ' €';
+    return { rule: 'pett-net', unit: sell * m, dto: 0 };
   }
   if (pettMode === 'dto') {
     const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
-    return fmt(l.unit_price * (1 - d/100)) + ' €';
+    return { rule: 'pett-dto', unit: sell * (1 - d/100), dto: 0 };
   }
-  return 'Automàtic A3';
+  return { rule: 'auto', unit: null, dto: 0 }; // Automàtic A3
 }
 
+// Text que es mostra a la columna "Preu compra"
+function getBuyPrice(l) {
+  const b = buyInfo(l);
+  if (b.rule === 'auto') return 'Automàtic A3';
+  if (b.unit == null) return '—';
+  if (b.rule === 'ports' && isJCI()) return '15,00 €';
+  return fmt(b.unit) + ' €' + (b.dto > 0 ? ' (-' + b.dto + '%)' : '');
+}
+
+// % de descompte real entre preu de compra i preu de venda
 function getDiscount(l) {
   if (isPortsLine(l)) return '—';
-  // Calcular % descompte real entre preu compra i preu venda
   const sell = l.unit_price;
   if (!sell || sell === 0) return '—';
-  let buyUnit = null;
-  if (scenario >= 1 && scenario <= 3) {
-    buyUnit = l.buy_price > 0 ? l.buy_price : null;
-  } else if (scenario === 4) {
-    buyUnit = sell * getSc4Coef(); // orderData.coef és la font única de veritat
-  } else if (scenario === 5) {
-    const d = getJCIDiscount(l.code, l.description);
-    buyUnit = d > 0 ? sell * (1 - d/100) : sell;
-  } else if (pettMode === 'net') {
-    const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
-    buyUnit = sell * m;
-  } else if (pettMode === 'dto') {
-    const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
-    buyUnit = sell * (1 - d/100);
-  } else {
-    return '—'; // Automàtic A3, no es pot calcular
-  }
-  if (buyUnit === null || buyUnit === sell) return '0%';
-  const pct = Math.round((1 - buyUnit / sell) * 1000) / 10;
+  const b = buyInfo(l);
+  if (b.rule === 'auto') return '—'; // Automàtic A3, no es pot calcular
+  if (b.unit === null || b.unit === sell) return '0%';
+  const pct = Math.round((1 - b.unit / sell) * 1000) / 10;
   return pct > 0 ? '-' + pct + '%' : pct + '%';
 }
 
-function getBuyPriceNum(l) {
-  // Versió numèrica de getBuyPrice — retorna el preu compra unitari com a número,
-  // o null quan és desconegut (cas "Automàtic A3").
-  if (scenario >= 1 && scenario <= 3) {
-    return l.buy_price > 0 ? l.buy_price : null;
-  }
-  if (scenario === 4) {
-    if (isPortsLine(l)) return l.unit_price || 0;
-    const c = getSc4Coef(); // orderData.coef és la font única de veritat
-    return (l.unit_price || 0) * c;
-  }
-  if (scenario === 5) {
-    if (isPortsLine(l)) return 15.00;
-    const d = getJCIDiscount(l.code, l.description);
-    return d > 0 ? (l.unit_price || 0) * (1 - d/100) : (l.unit_price || 0);
-  }
-  if (pettMode === 'net') {
-    const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
-    return (l.unit_price || 0) * m;
-  }
-  if (pettMode === 'dto') {
-    const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
-    return (l.unit_price || 0) * (1 - d/100);
-  }
-  return null; // Automàtic A3
-}
+// Preu de compra unitari com a número, o null quan és desconegut
+function getBuyPriceNum(l) { return buyInfo(l).unit; }
+// ── END PREU DE COMPRA ──
 
 function updateRow(i) {
   const l = lines[i];
@@ -1291,8 +1272,9 @@ function renderSummary() {
   `;
 }
 
+// Agent comercial i Johnson Controls: el proveïdor SEMPRE és Pettinaroli.
 function getSupplier() {
-  if (scenario === 5) return 'Pettinaroli (2262)';
+  if (isAgent() || isJCI()) return 'Pettinaroli (2262)';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return 'Pettinaroli (2262)';
   return 'Assignat per article a A3';
@@ -1321,7 +1303,7 @@ function approveOrder() {
     <div class="summary-row"><span style="color:var(--text2);">Línies</span><span>${lines.length} articles</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Total venda</span><span>${fmt(total)} €</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Adreça</span><span>${selectedAddr === 'new' ? 'Nova — crear a A3' : esc(document.getElementById('v-addr-detected').textContent)}</span></div>
-    <div class="summary-row"><span style="color:var(--text2);">Escenari</span><span>${{1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'}[scenario] || scenario}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Escenari</span><span>${esc(scName(scenario))}</span></div>
     <div style="margin-top:10px;padding:8px 10px;background:var(--success-bg);border:1px solid var(--success-border);border-radius:var(--radius);font-size:12px;color:var(--success);">
       Comanda validada. Exporta el CSV de venda i/o compra per introduir a A3.
     </div>
@@ -1588,7 +1570,7 @@ function renderHistoryList(query) {
   }
   let html = '';
   filtered.forEach((o, i) => {
-    const sc = {1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'}[o.scenario] || '—';
+    const sc = o.scenario ? scName(o.scenario) : '—';
     html += `<div class="hist-item">
       <div style="display:flex;justify-content:space-between;align-items:baseline;">
         <span class="hist-client">${esc(o.client || '—')}</span>
@@ -1702,15 +1684,34 @@ function exportA3() {
   XLSX.writeFile(wb, filename);
 }
 
+// Proveïdor d'una línia: el propi de la línia (supplier_code / supplier_name)
+// si en té, i si no el de la comanda. Avui cap entrada informa el proveïdor
+// per línia, de manera que el resultat és el de sempre: un sol Excel.
+function lineSupplier(l) {
+  if (l && l.supplier_code) return { code: String(l.supplier_code).trim(), name: l.supplier_name || '' };
+  return { code: getSupplierCode(), name: getSupplier() };
+}
+
+// Genera un Excel de compra per proveïdor (mai inclou ports).
 function exportA3Compra() {
+  const groups = [];
+  lines.filter(l => !isPortsLine(l)).forEach(l => {
+    const s = lineSupplier(l);
+    let g = groups.find(x => x.code === s.code && x.name === s.name);
+    if (!g) { g = { code: s.code, name: s.name, lines: [] }; groups.push(g); }
+    g.lines.push(l);
+  });
+  if (groups.length === 0) groups.push({ code: getSupplierCode(), name: getSupplier(), lines: [] });
+  groups.forEach((g, i) => _exportCompraFile(g.lines, g.name, g.code, groups.length > 1 ? i + 1 : 0));
+}
+
+function _exportCompraFile(compraLines, supplier, supplierCode, part) {
   const clientCode   = document.getElementById('v-code').value.trim();
   const clientName   = document.getElementById('v-name').value.trim();
   const orderRef     = document.getElementById('v-ref').value.trim();
   const budgetRef    = document.getElementById('v-budget').value.trim();
   const date         = new Date().toLocaleDateString('es-ES');
-  const supplier     = getSupplier();
-  const supplierCode = getSupplierCode();
-  const isJCI5       = scenario === 5;
+  const isJCI5       = isJCI();
 
   const headerCols = isJCI5
     ? ['Article', 'Descripció', 'Ut.', 'Unitats', 'Preu', 'Dto. %', 'Total línia']
@@ -1728,9 +1729,6 @@ function exportA3Compra() {
   ];
   const headerRow = aoa.length;
   const firstData = headerRow + 1;
-
-  // Mai compra de ports
-  const compraLines = lines.filter(l => !isPortsLine(l));
 
   compraLines.forEach(l => {
     if (isJCI5) {
@@ -1802,38 +1800,22 @@ function exportA3Compra() {
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Comanda compra');
-  const filename = `A3_COMPRA_${supplierCode || 'prov'}_${orderRef || date.replace(/\//g,'-')}.xlsx`;
+  const filename = `A3_COMPRA_${supplierCode || (part ? 'prov' + part : 'prov')}_${orderRef || date.replace(/\//g,'-')}.xlsx`;
   XLSX.writeFile(wb, filename);
 }
 
 function getSupplierCode() {
-  if (scenario === 5) return '2262';
+  if (isAgent() || isJCI()) return '2262';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return '2262';
   return '';
 }
 
+// Preu de compra per a l'export XLSX (sempre un número). Vista de buyInfo().
 function getLineBuyPrice(l) {
-  if (scenario >= 1 && scenario <= 3) return l.buy_price > 0 ? l.buy_price : 0;
-  if (scenario === 4) {
-    if (isPortsLine(l)) return l.unit_price || 0;
-    const c = getSc4Coef(); // orderData.coef és la font única de veritat
-    return l.unit_price * c;
-  }
-  if (scenario === 5) {
-    if (isPortsLine(l)) return 15;
-    const d = getJCIDiscount(l.code, l.description);
-    return d > 0 ? l.unit_price * (1 - d/100) : l.unit_price;
-  }
-  if (pettMode === 'net') {
-    const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
-    return l.unit_price * m;
-  }
-  if (pettMode === 'dto') {
-    const d = parseInt(document.getElementById('pett-dto-sel').value) || 5;
-    return l.unit_price * (1 - d/100);
-  }
-  return l.unit_price;
+  const b = buyInfo(l);
+  if (b.unit != null) return b.unit;
+  return isCC() ? 0 : l.unit_price;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1950,10 +1932,9 @@ function renderOverview(h, el) {
   const totalEur = h.reduce((s, o) => s + parseFloat(o.total || 0), 0);
   const clients = new Set(h.map(o => (o.client||'').toUpperCase())).size;
   const scDist = {};
-  h.forEach(o => { const s = o.scenario || '?'; scDist[s] = (scDist[s]||0) + 1; });
+  h.forEach(o => { const s = o.scenario ? normSc(o.scenario) : '?'; scDist[s] = (scDist[s]||0) + 1; });
 
-  const scNames = {1:'Terrendis',2:'Multi prov. A',3:'Multi prov. B',4:'Agent',5:'JCI'};
-  const scLabels = Object.keys(scDist).map(k => scNames[k] || 'Esc. ' + k);
+  const scLabels = Object.keys(scDist).map(k => SC_NAMES[k] || 'Esc. ' + k);
   const scValues = Object.values(scDist);
 
   el.innerHTML = `
