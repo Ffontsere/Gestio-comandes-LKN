@@ -297,6 +297,11 @@
         <div class="sc-name">Johnson Controls</div>
         <div class="sc-desc">Preu tancat · Pettinaroli · Ports auto</div>
       </div>
+      <div class="sc-btn" id="sc-btn-6" onclick="selectScenario(6)">
+        <div class="sc-num">PDF A3</div>
+        <div class="sc-name">Recompra</div>
+        <div class="sc-desc">Comanda de venda A3 + multiplicador · només compra</div>
+      </div>
     </div>
 
     <div class="coef-box" id="excel-box"><div id="excel-status" style="font-size:12px;color:var(--text3);"></div></div>
@@ -349,7 +354,7 @@
         <div class="field"><label>Codi client A3</label><input type="text" id="v-code" placeholder="Codi a A3..."></div>
         <div class="field"><label>Nom client</label><input type="text" id="v-name"></div>
         <div class="field"><label>Referència comanda client</label><input type="text" id="v-ref"></div>
-        <div class="field"><label>Núm. pressupost LKN</label><input type="text" id="v-budget"></div>
+        <div class="field"><label id="v-budget-label">Núm. pressupost LKN</label><input type="text" id="v-budget"></div>
       </div>
     </div>
 
@@ -399,6 +404,15 @@
       </div>
     </div>
     <!-- ── END SC4 COEF CARD ── -->
+
+    <div class="card" id="recompra-supplier-card" style="display:none;">
+      <div class="card-label">Proveïdor de compra <span class="badge badge-info">Recompra</span></div>
+      <div class="field-grid">
+        <div class="field"><label>Codi proveïdor A3</label><input type="text" id="v-sup-code" oninput="onRecompraSupplierInput()"></div>
+        <div class="field"><label>Nom proveïdor</label><input type="text" id="v-sup-name" oninput="onRecompraSupplierInput()"></div>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px;">Es recorda per a la propera recompra.</div>
+    </div>
 
     <div class="card">
       <div class="card-label">Línies de la comanda</div>
@@ -453,7 +467,7 @@
       <div class="card" style="text-align:left;" id="done-card"></div>
       <div id="save-map-prompt" style="display:none;"></div>
       <div style="margin-top:1.25rem;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-        <button class="btn" onclick="exportA3()">📥 Comanda venda</button>
+        <button class="btn" id="btn-export-venda" onclick="exportA3()">📥 Comanda venda</button>
         <button class="btn" onclick="exportA3Compra()">📥 Comanda compra</button>
         <button class="btn btn-primary" onclick="resetAll()">Nova comanda</button>
       </div>
@@ -464,6 +478,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 
 // ─── PETTINAROLI DB ──────────────────────────────────────
@@ -553,13 +568,16 @@ window.onload = async () => {
 // Modes de treball. Els antics escenaris 1, 2 i 3 (Control de costos) eren
 // idèntics al codi i s'han fusionat en el mode 1. Els valors 2 i 3 només
 // poden aparèixer en comandes antigues de l'historial: normSc() els tradueix.
-const SC_BUTTONS = [1, 4, 5];
-const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls' };
+const SC_BUTTONS = [1, 4, 5, 6];
+const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls', 6: 'Recompra' };
 function normSc(n) { n = Number(n); return (n === 2 || n === 3) ? 1 : n; }
 function scName(n) { return SC_NAMES[normSc(n)] || String(n); }
 function isCC()    { return normSc(scenario) === 1; }
 function isAgent() { return scenario === 4; }
 function isJCI()   { return scenario === 5; }
+function isRecompra() { return scenario === 6; }
+// Modes on el preu de compra = preu de venda × coeficient (orderData.coef)
+function usesCoef() { return isAgent() || isRecompra(); }
 
 function selectScenario(n) {
   n = normSc(n);
@@ -568,7 +586,7 @@ function selectScenario(n) {
     const btn = document.getElementById('sc-btn-' + i);
     if (btn) btn.classList.toggle('active', n === i);
   });
-  document.getElementById('coef-box').classList.toggle('visible', n === 4);
+  document.getElementById('coef-box').classList.toggle('visible', n === 4 || n === 6);
   document.getElementById('excel-box').classList.toggle('visible', n === 1);
   updateDropzoneText();
   // Netejar Excel carregat si es canvia a escenari sense CC
@@ -594,7 +612,7 @@ function updateCoefPreview() {
   document.getElementById('coef-preview').textContent = `= ${(v*100).toFixed(1)}% del preu de venda`;
   if (v > 0) orderData.coef = v; // mantenir la font única de veritat sincronitzada
   // Si ja hi ha línies renderitzades (escenari 4), refrescar preu compra i totals
-  if (scenario === 4 && lines && lines.length) renderLines();
+  if (usesCoef() && lines && lines.length) renderLines();
 }
 
 // ── SC4 COEF CARD (pantalla validació) — PRESERVED FEATURE — do not remove ──
@@ -631,6 +649,8 @@ function handleFile(file) {
     processExcelCC(file.name);
     return;
   }
+  // Recompra: el PDF és de l'A3 i es llegeix localment (sense IA)
+  if (isRecompra()) { readA3Pdf(file); return; }
   startProgress('Llegint el PDF...');
   const reader = new FileReader();
   reader.onload = e => { extractPDF(e.target.result.split(',')[1], file.name); };
@@ -661,7 +681,9 @@ function updateDropzoneText() {
     }
   } else {
     document.getElementById('dz-icon').textContent = '📄';
-    document.getElementById("dz-title").textContent = "Arrossega el PDF de la comanda aqui";
+    document.getElementById("dz-title").textContent = isRecompra()
+      ? "Arrossega el PDF de la comanda de venda de l'A3"
+      : "Arrossega el PDF de la comanda aqui";
     document.getElementById("dz-sub").textContent = "o clica per seleccionar el fitxer";
   }
 }
@@ -740,6 +762,145 @@ function processExcelCC(pdfFilename) {
     filename: window._ccFilename || 'excel_cc.xlsx'
   };
   renderValidation();
+}
+
+// ── LECTOR DE COMANDES DE VENDA A3 (Recompra) ──
+// Llegeix el PDF que genera l'A3 per posició de text (sense IA): determinista,
+// instantani i sense errors de separadors numèrics. Columnes detectades per la
+// capçalera de cada pàgina: Lin · Código · Código F. · Descripción · Unidades ·
+// UM · Precio · % Dto. · Total.
+// pages: [[{str, x, y, w}, ...], ...]  (y creix cap amunt, com a pdf.js)
+function parseA3Num(s) {
+  const t = String(s || '').trim().replace(/\./g, '').replace(',', '.');
+  const n = parseFloat(t);
+  return isNaN(n) ? null : n;
+}
+function parseA3Items(pages) {
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const res = { a3_order: '', order_ref: '', client_code: '', client_name: '', date: '', lines: [], warnings: [] };
+  const sameRow = (a, b) => Math.abs(a.y - b.y) <= 2;
+  const rightOf = (items, label) => {
+    const lab = items.find(i => norm(i.str) === label);
+    if (!lab) return '';
+    const cand = items.filter(i => i !== lab && sameRow(i, lab) && i.x > lab.x + lab.w - 1).sort((a, b) => a.x - b.x);
+    return cand.length ? norm(cand[0].str) : '';
+  };
+  const below = (items, label) => {
+    const lab = items.find(i => norm(i.str) === label);
+    if (!lab) return '';
+    const cand = items.filter(i => i.y < lab.y - 4 && i.y > lab.y - 30 && i.x < lab.x + lab.w + 5 && i.x + i.w > lab.x - 15)
+                      .sort((a, b) => b.y - a.y);
+    return cand.length ? norm(cand[0].str) : '';
+  };
+  let headerSeen = false;
+  pages.forEach((items, pi) => {
+    items = items.filter(i => norm(i.str));
+    if (pi === 0 || !res.a3_order) {
+      res.a3_order    = res.a3_order    || rightOf(items, 'Nº pedido:');
+      res.order_ref   = res.order_ref   || rightOf(items, 'Su Pedido/Ref.');
+      res.client_name = res.client_name || rightOf(items, 'Datos cliente');
+      res.client_code = res.client_code || below(items, 'Cliente');
+      res.date        = res.date        || below(items, 'Fecha');
+    }
+    const H = {};
+    ['Lin', 'Código', 'Código F.', 'Descripción', 'Unidades', 'UM', 'Precio', '% Dto.', 'Total'].forEach(k => {
+      H[k] = items.find(i => norm(i.str) === k);
+    });
+    if (!H['Código'] || !H['Descripción'] || !H['Unidades'] || !H['Precio'] || !H['Total']) return;
+    headerSeen = true;
+    const hy = Math.min(...Object.values(H).filter(Boolean).map(h => h.y));
+    const foot = items.find(i => /^(Base imponible|Total pedido|Suma y sigue)/i.test(norm(i.str)));
+    const fy = foot ? foot.y : -Infinity;
+    // Límits de columna (per centre de l'element de text)
+    const dto = H['% Dto.'], um = H['UM'];
+    const cols = [
+      ['lin', -Infinity],
+      ['code', H['Código'].x - 2],
+      ['codeF', H['Código F.'] ? H['Código F.'].x - 2 : null],
+      ['desc', H['Descripción'].x - 2],
+      ['qty', H['Unidades'].x],
+      ['um', um ? um.x : null],
+      ['price', H['Precio'].x - 5],
+      ['dto', dto ? dto.x : null],
+      ['total', dto ? dto.x + dto.w : H['Total'].x - 15],
+    ].filter(c => c[1] !== null);
+    const colOf = it => {
+      const c = it.x + it.w / 2;
+      let name = cols[0][0];
+      for (const [n, start] of cols) if (c >= start) name = n;
+      return name;
+    };
+    const body = items.filter(i => i.y < hy - 3 && i.y > fy + 3).sort((a, b) => b.y - a.y || a.x - b.x);
+    const rows = [];
+    body.forEach(it => {
+      let r = rows.find(r => Math.abs(r.y - it.y) <= 2);
+      if (!r) { r = { y: it.y, cells: {} }; rows.push(r); }
+      const k = colOf(it);
+      r.cells[k] = r.cells[k] ? r.cells[k] + ' ' + norm(it.str) : norm(it.str);
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => {
+      const c = r.cells;
+      if (c.lin && /^\d+$/.test(c.lin) && c.code) {
+        const qty = parseA3Num(c.qty), price = parseA3Num(c.price);
+        const d = parseA3Num(c.dto) || 0, total = parseA3Num(c.total);
+        const line = {
+          lin: +c.lin, code: c.code, supplier_ref: c.codeF || '', description: c.desc || '',
+          quantity: qty || 0, unit: c.um || 'UN', a3_price: price || 0, a3_dto: d, a3_total: total,
+        };
+        line.unit_price = Math.round(line.a3_price * (1 - d / 100) * 10000) / 10000; // preu net
+        if (total != null && Math.abs(line.quantity * line.unit_price - total) > 0.02) {
+          res.warnings.push(`Línia ${line.lin} (${line.code}): unitats × preu no quadra amb el total de l'A3 (${total.toFixed(2)})`);
+          line._a3_mismatch = true;
+        }
+        res.lines.push(line);
+      } else if (!c.lin && c.desc && res.lines.length && Object.keys(c).every(k => k === 'desc')) {
+        // Continuació de la descripció a la línia següent
+        res.lines[res.lines.length - 1].description += ' ' + c.desc;
+      }
+    });
+  });
+  if (!headerSeen) res.warnings.unshift('NO_HEADER');
+  return res;
+}
+
+// Llegeix el PDF de l'A3 amb pdf.js i omple la validació
+async function readA3Pdf(file) {
+  if (typeof pdfjsLib === 'undefined') { alert('No s\'ha pogut carregar el lector de PDF (pdf.js). Comprova la connexió.'); return; }
+  startProgress('Llegint la comanda de l\'A3...');
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const buf = await file.arrayBuffer();
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+    const pages = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      pages.push(tc.items.map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+    }
+    const r = parseA3Items(pages);
+    stopProgress();
+    if (r.warnings[0] === 'NO_HEADER' || r.lines.length === 0) {
+      alert('Aquest PDF no sembla una comanda de venda de l\'A3 (no s\'ha trobat la taula d\'articles).');
+      return;
+    }
+    window._pdfBlob = new Blob([buf], { type: 'application/pdf' });
+    const coefDom = parseFloat(document.getElementById('coef-val').value);
+    orderData = {
+      client_name: r.client_name, client_code: r.client_code,
+      order_ref: r.order_ref, budget_ref: r.a3_order, delivery_address: '',
+      lines: r.lines, scenario, coef: (coefDom > 0 && coefDom < 1) ? coefDom : 0.89,
+      filename: file.name, _exact: true,
+    };
+    populateValidation();
+    if (r.warnings.length) {
+      const notice = document.createElement('div');
+      notice.className = 'notice warn';
+      notice.textContent = '⚠ ' + r.warnings.join(' · ');
+      document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
+    }
+  } catch (err) {
+    stopProgress();
+    alert('Error llegint el PDF de l\'A3: ' + err.message);
+  }
 }
 
 function startProgress(msg) {
@@ -920,16 +1081,30 @@ function populateValidation() {
   // No s'aplica mai el coef del perfil del client — l'usuari controla aquest valor.
   document.getElementById('v-ref').value = orderData.order_ref || '';
   document.getElementById('v-budget').value = orderData.budget_ref || '';
+  document.getElementById('v-budget-label').textContent = isRecompra() ? 'Núm. comanda venda A3' : 'Núm. pressupost LKN';
+  // Recompra: el codi de client ve del mateix PDF de l'A3
+  if (isRecompra() && orderData.client_code) {
+    document.getElementById('v-code').value = orderData.client_code;
+    document.getElementById('v-code').style.background = 'var(--info-bg)';
+    document.getElementById('v-code').title = 'Llegit de la comanda de venda de l\'A3';
+  }
+  const supCard = document.getElementById('recompra-supplier-card');
+  supCard.style.display = isRecompra() ? 'block' : 'none';
+  if (isRecompra()) {
+    const s = getRecompraSupplier();
+    document.getElementById('v-sup-code').value = s.code;
+    document.getElementById('v-sup-name').value = s.name;
+  }
   document.getElementById('v-addr-detected').textContent = orderData.delivery_address || 'No detectada al PDF';
 
   const badge = document.getElementById('sc-badge');
   badge.textContent = scName(scenario);
-  badge.className = 'badge ' + (scenario === 4 ? 'badge-warn' : 'badge-info');
+  badge.className = 'badge ' + (usesCoef() ? 'badge-warn' : 'badge-info');
 
   // ── SC4 COEF CARD — PRESERVED FEATURE — do not remove ──
   const sc4CoefCard = document.getElementById('sc4-coef-card');
-  sc4CoefCard.style.display = scenario === 4 ? 'block' : 'none';
-  if (scenario === 4) {
+  sc4CoefCard.style.display = usesCoef() ? 'block' : 'none';
+  if (usesCoef()) {
     document.getElementById('v-coef-val').value = orderData.coef || 0.890;
     const pct = ((orderData.coef || 0.890) * 100).toFixed(1);
     document.getElementById('v-coef-preview').textContent = `= ${pct}% del preu de venda`;
@@ -939,7 +1114,7 @@ function populateValidation() {
   // Bloc Pettinaroli: selector manual només per a clients Pettinaroli (no esc. 5).
   // A l'escenari 5 (JCI) tot és automàtic: es mostra la targeta NOMÉS amb el
   // missatge informatiu de gamma/descompte, sense el selector manual.
-  const isPett = scenario !== 5 && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI');
+  const isPett = scenario !== 5 && !isRecompra() && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI');
   const isJCI5 = scenario === 5;
   document.getElementById('pett-card').style.display = (isPett || isJCI5) ? 'block' : 'none';
   const pettBox = document.querySelector('#pett-card .pett-box');
@@ -970,7 +1145,8 @@ function populateValidation() {
       // i >= 1000, probablement l'AI ha interpretat "10,000" com 10000.
       // En context HVAC les quantitats > 999 que siguin múltiple exacte de 1000
       // amb valor >= 1000 s'escalen per 1000. Màxim raonable: 999 unitats.
-      if (isQty && Number.isInteger(val) && val >= 1000 && val % 1000 === 0) {
+      // (No s'aplica a dades llegides de l'A3: ja són exactes)
+      if (isQty && !orderData._exact && Number.isInteger(val) && val >= 1000 && val % 1000 === 0) {
         return val / 1000;
       }
       return val;
@@ -983,7 +1159,8 @@ function populateValidation() {
     .filter(l => l.quantity > 0 && (l.unit_price == null || l.unit_price >= 0))
     .map((l, i) => { l.unit = normalizeUnit(l.unit);
       // Try to resolve code from mapping table
-      const mapped = resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
+      // Recompra: els codis ja són LKN de l'A3, no es reinterpreten
+      const mapped = orderData._exact ? null : resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
       if (mapped && !l._pett_resolved) {
         l._mapped = true;
         l._original_code = l.code;
@@ -1079,7 +1256,7 @@ function renderLines() {
   // Cercar a la DB Pettinaroli SEMPRE als escenaris 4 i 5 (comandes per PDF),
   // i també si el client és Pettinaroli. Als escenaris 1-3 (CC) els codis ja
   // són LKN de l'Excel i marcar-los com "no trobats" era confús i arriscat.
-  const isPett = scenario === 4 || scenario === 5 || (orderData.client_name || '').toUpperCase().includes('PETTINAROLI');
+  const isPett = scenario === 4 || scenario === 5 || (!isRecompra() && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI'));
   lines.forEach((l, i) => {
     const bp = getBuyPrice(l);
     const disc = getDiscount(l);
@@ -1184,7 +1361,7 @@ function buyInfo(l) {
   if (isCC()) {
     return { rule: 'file', unit: l.buy_price > 0 ? l.buy_price : null, dto: 0 };
   }
-  if (isAgent()) {
+  if (usesCoef()) { // Agent comercial i Recompra
     if (isPortsLine(l)) return { rule: 'ports', unit: sell, dto: 0 };
     // orderData.coef és la font única de veritat (via getSc4Coef)
     return { rule: 'coef', unit: sell * getSc4Coef(), dto: 0 };
@@ -1274,6 +1451,10 @@ function renderSummary() {
 
 // Agent comercial i Johnson Controls: el proveïdor SEMPRE és Pettinaroli.
 function getSupplier() {
+  if (isRecompra()) {
+    const s = getRecompraSupplier();
+    return s.code ? `${s.name} (${s.code})` : (s.name || '—');
+  }
   if (isAgent() || isJCI()) return 'Pettinaroli (2262)';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return 'Pettinaroli (2262)';
@@ -1299,7 +1480,7 @@ function approveOrder() {
     <div class="summary-row"><span style="color:var(--text2);">Client</span><span>${esc(document.getElementById('v-name').value)}</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Codi A3</span><span>${esc(clientCode)}</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Referència</span><span>${esc(document.getElementById('v-ref').value)}</span></div>
-    <div class="summary-row"><span style="color:var(--text2);">Pressupost LKN</span><span>${esc(document.getElementById('v-budget').value || '—')}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">${isRecompra() ? 'Comanda venda A3' : 'Pressupost LKN'}</span><span>${esc(document.getElementById('v-budget').value || '—')}</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Línies</span><span>${lines.length} articles</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Total venda</span><span>${fmt(total)} €</span></div>
     <div class="summary-row"><span style="color:var(--text2);">Adreça</span><span>${selectedAddr === 'new' ? 'Nova — crear a A3' : esc(document.getElementById('v-addr-detected').textContent)}</span></div>
@@ -1311,6 +1492,7 @@ function approveOrder() {
   // Save client profile (A3 code + coef)
   const clientName = document.getElementById('v-name').value;
   saveClientProfile(clientName, clientCode, scenario === 4 ? orderData.coef : null);
+  document.getElementById('btn-export-venda').style.display = isRecompra() ? 'none' : '';
 
   // Save to history (amb id estable per evitar duplicats si es re-aprova)
   if (!orderData._histId) orderData._histId = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
@@ -1636,7 +1818,7 @@ function exportA3() {
     ['COMANDA DE VENDA — LKN Sistemes'],
     ['Client:', clientName],
     ['Codi Client', clientCode],
-    ['Referència client:', orderRef],
+    ['Referència:', orderRef],
     ['Adreça entrega:', addr],
     ['Transportista:'],
     ['Portes:'],
@@ -1723,7 +1905,7 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
     ['Proveïdor:', supplierCode, supplier],
     ['Client destí:', clientCode, clientName],
     ['Referència client:', orderRef],
-    ['Pressupost LKN:', budgetRef],
+    [isRecompra() ? 'Comanda venda A3:' : 'Pressupost LKN:', budgetRef],
     [],
     headerCols,
   ];
@@ -1804,7 +1986,23 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
   XLSX.writeFile(wb, filename);
 }
 
+// Proveïdor de Recompra: un sol proveïdor per comanda, editable a la validació
+// i recordat per a la propera vegada. Per defecte, Pettinaroli (2262).
+function getRecompraSupplier() {
+  try {
+    const s = JSON.parse(localStorage.getItem('lkn_recompra_supplier') || 'null');
+    if (s && (s.code || s.name)) return { code: s.code || '', name: s.name || '' };
+  } catch {}
+  return { code: '2262', name: 'Pettinaroli' };
+}
+function onRecompraSupplierInput() {
+  const s = { code: document.getElementById('v-sup-code').value.trim(), name: document.getElementById('v-sup-name').value.trim() };
+  try { localStorage.setItem('lkn_recompra_supplier', JSON.stringify(s)); } catch {}
+  renderSummary();
+}
+
 function getSupplierCode() {
+  if (isRecompra()) return getRecompraSupplier().code;
   if (isAgent() || isJCI()) return '2262';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return '2262';
