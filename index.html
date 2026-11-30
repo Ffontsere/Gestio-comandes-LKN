@@ -1294,6 +1294,12 @@ function populateValidation() {
   if (scenario === 5 && !hasPortes) {
     // Escenari 5 (JCI): sempre ports
     lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 15.00, discount: 0, unit: 'UN', _ports: true });
+  } else if (isBellacer() && !hasPortes) {
+    // Bellacer: comandes de menys de 400€ → 20€ de ports
+    const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
+    if (totalVenda < 400) {
+      lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
+    }
   } else if (scenario === 4 && !hasPortes) {
     // Escenari 4 (agent comercial): ports si total venda < 500€
     const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
