@@ -321,6 +321,16 @@
       <input type="file" id="bellacer-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadBellacerList(this.files[0]);this.value=''">
     </div>
 
+    <div class="coef-box" id="tarifa-box">
+      <div class="card-label">Tarifa PVP Pettinaroli <span style="font-weight:400;color:var(--text3);">(per revisar els PVP de comandes amb tarifa − descompte)</span></div>
+      <div id="tarifa-status" style="font-size:12px;color:var(--text2);"></div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="document.getElementById('tarifa-file-input').click()">Carregar tarifa nova (.xlsx)</button>
+        <button class="btn btn-sm" id="tarifa-reset-btn" onclick="resetTarifa()" style="display:none;">Esborrar tarifa</button>
+      </div>
+      <input type="file" id="tarifa-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadTarifa(this.files[0]);this.value=''">
+    </div>
+
     <div class="coef-box" id="coef-box">
       <div class="card-label">Coeficient de compra</div>
       <div class="coef-row">
@@ -428,6 +438,8 @@
       </div>
       <div style="font-size:11px;color:var(--text3);margin-top:6px;">Es recorda per a la propera recompra.</div>
     </div>
+
+    <div id="pvp-check-box"></div>
 
     <div class="card">
       <div class="card-label">Línies de la comanda</div>
@@ -579,6 +591,165 @@ function loadBellacerList(file) {
 }
 function resetBellacerList() { localStorage.removeItem('lkn_bellacer_list'); renderBellacerStatus(); }
 
+// ─── TARIFA PVP PETTINAROLI + REVISIÓ DE PVP ─────────────
+// Per a clients que envien la comanda amb PVP de tarifa i un descompte.
+// La tarifa (.xlsx de Pettinaroli) es carrega des de la pantalla inicial, es
+// desa al navegador (i es sincronitza amb KV, clau 'tarifa') i es pot
+// substituir en qualsevol moment. Clau = codi Pettinaroli (columna CODIGO);
+// la columna de preu es detecta pel nom (PRECIOS VENTA AL PUBLICO...).
+const TARIFA_LS = 'lkn_pett_tarifa';
+const PVP_TOL = 0.015; // diferència <= 1,5 cèntims = arrodoniment, no és error
+let pvpCheckOn = false;
+function getTarifa() {
+  try {
+    const o = JSON.parse(localStorage.getItem(TARIFA_LS) || 'null');
+    if (o && o.items && Object.keys(o.items).length) return o;
+  } catch {}
+  return null;
+}
+function parseTarifaWorkbook(wb) {
+  const up = v => String(v == null ? '' : v).toUpperCase();
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: null });
+    const hi = rows.findIndex(r => r.some(c => up(c).trim() === 'CODIGO'));
+    if (hi < 0) continue;
+    const h = rows[hi];
+    const iCode = h.findIndex(c => up(c).trim() === 'CODIGO');
+    let iPvp = h.findIndex(c => /PUBLICO|PVP/.test(up(c)));
+    if (iPvp < 0) iPvp = h.findIndex(c => up(c).includes('PRECIO'));
+    if (iPvp < 0) continue;
+    const iMed = h.findIndex(c => up(c).trim() === 'MEDIDA');
+    const items = {}; let skipped = 0, repeated = 0;
+    for (let i = hi + 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r[iCode]) continue;
+      const c = String(r[iCode]).trim().toUpperCase();
+      const pv = Number(r[iPvp]);
+      if (c.length < 6 || /\s/.test(c) || !(pv > 0)) { skipped++; continue; }
+      if (items[c]) { repeated++; continue; } // repetit: preval el primer
+      items[c] = { pv: Math.round(pv * 1e6) / 1e6, d: iMed >= 0 && r[iMed] ? String(r[iMed]).trim() : '' };
+    }
+    let title = '';
+    for (const r of rows.slice(0, hi)) for (const c of r) if (!title && /LISTA/.test(up(c))) title = String(c).trim();
+    if (Object.keys(items).length) return { meta: { title, header: String(h[iPvp] || '').trim(), sheet: name }, items, skipped, repeated };
+  }
+  throw new Error('No trobo les columnes CODIGO i PRECIOS VENTA AL PUBLICO');
+}
+function renderTarifaStatus() {
+  const el = document.getElementById('tarifa-status'); if (!el) return;
+  const t = getTarifa();
+  const rb = document.getElementById('tarifa-reset-btn');
+  if (!t) {
+    el.innerHTML = '<span style="color:var(--warn);font-weight:600;">Cap tarifa carregada.</span> Carrega l\'Excel de tarifa PVP de Pettinaroli per poder revisar els PVP de les comandes.';
+    if (rb) rb.style.display = 'none';
+    return;
+  }
+  el.innerHTML = `<b>${Object.keys(t.items).length} articles</b>` +
+    (t.meta.title ? ` · ${esc(t.meta.title)}` : '') +
+    (t.meta.source ? `<br><span style="color:var(--text3);">Fitxer: ${esc(t.meta.source)}${t.meta.loaded ? ' · carregat el ' + esc(new Date(t.meta.loaded).toLocaleDateString('ca-ES')) : ''}</span>` : '');
+  if (rb) rb.style.display = '';
+}
+function loadTarifa(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const prev = getTarifa();
+      const r = parseTarifaWorkbook(XLSX.read(e.target.result, { type: 'array' }));
+      const n = Object.keys(r.items).length;
+      r.meta.source = file.name; r.meta.loaded = new Date().toISOString();
+      localStorage.setItem(TARIFA_LS, JSON.stringify({ meta: r.meta, items: r.items }));
+      kvSync.push('tarifa');
+      renderTarifaStatus();
+      let changed = 0;
+      if (prev) for (const c in r.items) if (prev.items[c] && Math.abs(prev.items[c].pv - r.items[c].pv) > PVP_TOL) changed++;
+      alert(`Tarifa carregada: ${n} articles` + (prev ? `\n${changed} preus han canviat respecte a la tarifa anterior (${Object.keys(prev.items).length} articles).` : '') +
+        (r.repeated ? `\n${r.repeated} codis repetits (s'ha mantingut el primer).` : '') + (r.skipped ? `\n${r.skipped} files saltades (codi o preu no vàlid).` : ''));
+      if (lines.length) { setupPvpCheck(); renderLines(); }
+    } catch (err) { alert('Error llegint la tarifa: ' + err.message); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+function resetTarifa() {
+  if (!confirm('Esborrar la tarifa carregada?')) return;
+  localStorage.removeItem(TARIFA_LS); renderTarifaStatus();
+  try { fetch(`${KV_URL}/tarifa`, { method: 'DELETE', headers: { 'X-Auth-Token': KV_AUTH } }).catch(() => {}); } catch {}
+}
+// Codis candidats per buscar la línia a la tarifa: el codi original extret del
+// PDF, el codi del client i, si ja s'ha resolt a codi LKN (PF-xxxx), la ref. Pettinaroli de la BD.
+function pvpCandidates(l) {
+  const out = [l._ref0, l.client_code, l.code];
+  const pe = l.code ? PETT_DB.find(e => e.lkn === l.code) : null;
+  if (pe) out.push(pe.ref);
+  return out.filter(Boolean).map(c => String(c).trim().toUpperCase());
+}
+function netFromPvp(pvp, dto) { return Math.round(pvp * (1 - dto / 100) * 1e6) / 1e6; }
+// PVP de la línia: el del client si ve amb descompte; si no, el preu de la línia.
+function linePvp(l) { return l._dto > 0 ? l._pvp : (l.unit_price || 0); }
+function setLinePvp(l, pvp) { if (l._dto > 0) { l._pvp = pvp; l.unit_price = netFromPvp(pvp, l._dto); } else l.unit_price = pvp; }
+// → null (no s'aplica) | { state:'ok'|'diff'|'missing', tar, diff }
+function pvpCheck(l) {
+  if (!pvpCheckOn || isPortsLine(l)) return null;
+  const t = getTarifa(); if (!t) return null;
+  for (const c of pvpCandidates(l)) {
+    const hit = t.items[c];
+    if (hit) {
+      const diff = linePvp(l) - hit.pv;
+      return { state: Math.abs(diff) <= PVP_TOL ? 'ok' : 'diff', tar: hit.pv, diff };
+    }
+  }
+  return { state: 'missing' };
+}
+function pvpBadgeHtml(i) {
+  const l = lines[i], r = pvpCheck(l);
+  const info = l._dto > 0 ? `<span style="color:var(--text3);" title="Preu net = PVP del client − descompte">PVP ${fmt(l._pvp)} −${+l._dto.toFixed(2)}%</span>` : '';
+  const sep = info && r ? '<br>' : '';
+  if (!r) return info;
+  if (r.state === 'ok') return info + sep + `<span style="color:var(--success);">✓ PVP tarifa</span>`;
+  if (r.state === 'missing') return info + sep + `<span style="color:var(--warn);" title="Aquest codi no és a la tarifa carregada">⚠ no és a la tarifa</span>`;
+  return info + sep + `<a href="#" onclick="applyTarifaPrice(${i});return false;" style="color:var(--danger);font-weight:600;text-decoration:none;" title="Clica per aplicar el PVP de la tarifa">≠ tarifa ${fmt(r.tar)} € · aplicar</a>`;
+}
+function applyTarifaPrice(i) {
+  const r = pvpCheck(lines[i]); if (!r || r.state !== 'diff') return;
+  setLinePvp(lines[i], r.tar); renderLines(); renderSummary();
+}
+function applyAllTarifa() {
+  lines.forEach(l => { const r = pvpCheck(l); if (r && r.state === 'diff') setLinePvp(l, r.tar); });
+  renderLines(); renderSummary();
+}
+// Activa la revisió automàticament si hi ha tarifa carregada i la comanda té
+// línies amb descompte (client de tarifa − descompte); es pot forçar a mà.
+function setupPvpCheck() {
+  const pdfPett = scenario === 4;
+  pvpCheckOn = !!getTarifa() && pdfPett && lines.some(l => !isPortsLine(l) && l._dto > 0);
+  const box = document.getElementById('pvp-check-box'); if (box) box.dataset.show = pdfPett ? '1' : '';
+}
+function togglePvpCheck(on) { pvpCheckOn = on; renderLines(); }
+function renderPvpCheck() {
+  const box = document.getElementById('pvp-check-box'); if (!box) return;
+  if (!box.dataset.show) { box.innerHTML = ''; return; }
+  const t = getTarifa();
+  const toggle = `<label style="font-size:12px;cursor:pointer;"><input type="checkbox" ${pvpCheckOn ? 'checked' : ''} ${t ? '' : 'disabled'} onchange="togglePvpCheck(this.checked)"> Revisar PVP amb la tarifa Pettinaroli</label>`;
+  if (!t) { box.innerHTML = `<div class="notice warn">⚠ Cap tarifa PVP carregada: no es poden revisar els PVP. Carrega-la a la pantalla inicial (Tarifa PVP Pettinaroli). ${toggle}</div>`; return; }
+  let ok = 0, diff = 0, miss = 0;
+  const missCodes = [];
+  if (pvpCheckOn) lines.forEach((l, i) => {
+    const r = pvpCheck(l); if (!r) return;
+    if (r.state === 'ok') ok++;
+    else if (r.state === 'diff') { diff++; }
+    else { miss++; missCodes.push(l._ref0 || l.code || '(sense codi)'); }
+  });
+  let body = '';
+  if (pvpCheckOn) {
+    body = `<b>${ok}</b> correctes · <b style="color:${diff ? 'var(--danger)' : 'inherit'};">${diff}</b> amb PVP diferent · <b>${miss}</b> no són a la tarifa` +
+      (missCodes.length ? ` <span style="color:var(--text3);">(${esc(missCodes.join(', '))})</span>` : '') +
+      (diff ? ` <button class="btn btn-sm" style="margin-left:8px;" onclick="applyAllTarifa()">Aplicar PVP de tarifa (${diff})</button>` : '');
+  } else body = '<span style="color:var(--text3);">Revisió desactivada (cap línia amb PVP − descompte). Pots activar-la a mà.</span>';
+  const cls = pvpCheckOn && (diff || miss) ? 'notice warn' : 'notice';
+  const icon = pvpCheckOn ? (diff || miss ? '⚠' : '✓') : '';
+  box.innerHTML = `<div class="${cls}"><div><b>${icon} Revisió de PVP vs tarifa</b> <span style="color:var(--text3);">${esc((t.meta.title || t.meta.source || ''))}</span></div><div>${body}</div><div style="margin-top:4px;">${toggle}</div></div>`;
+}
+
 function searchPettDB(code, desc) {
   if (!code && !desc) return null;
   // 1. Cerca exacta per Ref.Proveedor
@@ -644,7 +815,7 @@ function isPortsLine(l) {
 function addPortsLine() {
   lines.push({
     code: PORTS_CODE, description: PORTS_DESC,
-    quantity: 1, unit_price: 15.00, discount: 0, unit: 'UN',
+    quantity: 1, unit_price: isJCI() ? 15.00 : 20.00, discount: 0, unit: 'UN',
     _ports: true, id: Date.now(),
   });
   renderLines(); renderSummary();
@@ -654,6 +825,7 @@ function addPortsLine() {
 window.onload = async () => {
   selectScenario(1);
   await kvSync.load();
+  renderTarifaStatus();
 };
 
 // Funcions API key eliminades — la clau ara viu al Worker
@@ -685,6 +857,8 @@ function selectScenario(n) {
   document.getElementById('excel-box').classList.toggle('visible', n === 1);
   document.getElementById('bellacer-box').classList.toggle('visible', n === 7);
   if (n === 7) renderBellacerStatus();
+  document.getElementById('tarifa-box').classList.toggle('visible', n === 4);
+  if (n === 4) renderTarifaStatus();
   updateDropzoneText();
   // Netejar Excel carregat si es canvia a escenari sense CC
   if (n >= 4) {
@@ -1252,9 +1426,18 @@ function populateValidation() {
   };
 
   lines = (orderData.lines || [])
-    .map(l => ({ ...l, quantity: parseDocNum(l.quantity, true), unit_price: parseDocNum(l.unit_price, false) }))
+    .map(l => ({ ...l, quantity: parseDocNum(l.quantity, true), unit_price: parseDocNum(l.unit_price, false), discount: parseDocNum(l.discount, false) }))
     .filter(l => l.quantity > 0 && (l.unit_price == null || l.unit_price >= 0))
     .map((l, i) => { l.unit = normalizeUnit(l.unit);
+      l._ref0 = String(l.code || '').trim(); // codi original del PDF (per revisar el PVP a la tarifa)
+      // Client amb tarifa − descompte (Agent comercial): el PDF porta PVP + % dto.
+      // La comanda d'A3 treballa amb preu net: preu = PVP × (1 − dto/100), sense
+      // arrodonir (així unitats × preu quadra amb l'import de línia del client).
+      // Es guarda el PVP (_pvp) i el % (_dto) per revisar-los amb la tarifa.
+      if (scenario === 4 && l.discount > 0 && l.discount < 100 && l.unit_price > 0) {
+        l._dto = l.discount; l._pvp = l.unit_price;
+        l.unit_price = netFromPvp(l._pvp, l._dto);
+      }
       // Try to resolve code from mapping table
       // Recompra: els codis ja són LKN de l'A3, no es reinterpreten.
       // Bellacer: REF.FABRICANT és el codi Pettinaroli exacte (es resol a la BD Pettinaroli).
@@ -1288,6 +1471,8 @@ function populateValidation() {
     });
   }
 
+  setupPvpCheck(); // revisió de PVP amb la tarifa (si n'hi ha i la comanda porta descomptes)
+
   // Ports automàtics (PORTS_CODE i PORTS_DESC definits a l'àmbit global)
   const hasPortes = lines.some(isPortsLine);
 
@@ -1304,7 +1489,7 @@ function populateValidation() {
     // Escenari 4 (agent comercial): ports si total venda < 500€
     const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
     if (totalVenda < 500) {
-      lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 15.00, discount: 0, unit: 'UN', _ports: true });
+      lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
     }
   }
   renderLines();
@@ -1424,6 +1609,14 @@ function renderLines() {
       priceStyle += 'background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
       priceTitle = 'Article no trobat a la llista de preus de Bellacer — introdueix el preu manualment';
     }
+    const pvpR = pvpCheck(l);
+    if (pvpR && pvpR.state === 'diff') {
+      priceStyle += 'background:var(--danger-bg);border-color:var(--danger);color:var(--danger);';
+      priceTitle = `PVP de la comanda ${fmt(linePvp(l))} € ≠ tarifa ${fmt(pvpR.tar)} €`;
+    } else if (pvpR && pvpR.state === 'missing') {
+      priceStyle += 'background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
+      priceTitle = 'Codi no trobat a la tarifa — no es pot revisar el PVP';
+    }
     if (l.unit_price > 0 && l.unit_price < 0.10) {
       priceStyle += 'background:var(--danger-bg);border-color:var(--danger);color:var(--danger);';
       priceTitle = '⚠ Preu molt baix — possible error d\'extracció';
@@ -1462,7 +1655,7 @@ function renderLines() {
       <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
       <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
       <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" style="width:65px;"></td>
-      <td><input type="text" inputmode="decimal" value="${isBellacer() ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;updateRow(${i})" style="${priceStyle}" title="${priceTitle}"></td>
+      <td><input type="text" inputmode="decimal" value="${(isBellacer() || l._dto > 0) ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
       <td class="total-sell" style="white-space:nowrap;">${fmt(totalSell)} €</td>
       <td class="buy-price buy-divider">${bp}</td>
       <td class="total-buy" style="white-space:nowrap;">${totalBuyTxt}</td>
@@ -1471,6 +1664,7 @@ function renderLines() {
     `;
     tbody.appendChild(tr);
   });
+  renderPvpCheck();
 }
 
 function getJCIDiscount(code, desc) {
@@ -1566,6 +1760,8 @@ function updateRow(i) {
   if (buyCell)   buyCell.textContent   = getBuyPrice(l);
   if (tBuyCell)  tBuyCell.textContent  = (buyNum != null) ? fmt(buyNum * qty) + ' €' : '—';
   if (discCell)  discCell.textContent  = getDiscount(l);
+  const pb = row.querySelector('.pvp-badge'); if (pb) pb.innerHTML = pvpBadgeHtml(i);
+  renderPvpCheck();
   renderSummary();
 }
 
@@ -1737,6 +1933,7 @@ function togglePdfPreview() {
 
 function resetAll() {
   lines = []; orderData = {}; pettMode = null; selectedAddr = 'pdf';
+  pvpCheckOn = false; { const pb = document.getElementById('pvp-check-box'); if (pb) { pb.innerHTML = ''; pb.dataset.show = ''; } }
   window._pendingMappings = null;
   window._pdfBlob = null;
   document.getElementById('file-input').value = '';
@@ -2176,7 +2373,7 @@ const kvSync = {
     const indicatorEl = document.getElementById('sync-indicator');
     try {
       if (indicator) indicator.textContent = 'Sincronitzant...';
-      const keys = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles' };
+      const keys = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS };
       for (const [kvKey, lsKey] of Object.entries(keys)) {
         try {
           const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
@@ -2210,7 +2407,7 @@ const kvSync = {
 
   // Pujar una clau específica a KV (cridar després de cada escriptura)
   async push(kvKey) {
-    const keyMap = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles' };
+    const keyMap = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS };
     const lsKey = keyMap[kvKey];
     if (!lsKey) return;
     const data = localStorage.getItem(lsKey);
