@@ -302,6 +302,11 @@
         <div class="sc-name">Bellacer</div>
         <div class="sc-desc">Preus fixos de venda i compra · Pettinaroli</div>
       </div>
+      <div class="sc-btn" id="sc-btn-8" onclick="selectScenario(8)">
+        <div class="sc-num">PDF</div>
+        <div class="sc-name">Trox</div>
+        <div class="sc-desc">Preus fixos de venda i compra · Pettinaroli</div>
+      </div>
       <div class="sc-btn" id="sc-btn-6" onclick="selectScenario(6)">
         <div class="sc-num">PDF A3</div>
         <div class="sc-name">Recompra</div>
@@ -316,9 +321,19 @@
       <div id="bellacer-status" style="font-size:12px;color:var(--text2);"></div>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="document.getElementById('bellacer-file-input').click()">Carregar llista nova (.xlsx)</button>
-        <button class="btn btn-sm" id="bellacer-reset-btn" onclick="resetBellacerList()" style="display:none;">Tornar a la llista integrada</button>
+        <button class="btn btn-sm" id="bellacer-reset-btn" onclick="resetFixedList(7)" style="display:none;">Tornar a la llista integrada</button>
       </div>
-      <input type="file" id="bellacer-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadBellacerList(this.files[0]);this.value=''">
+      <input type="file" id="bellacer-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadFixedList(7, this.files[0]);this.value=''">
+    </div>
+
+    <div class="coef-box" id="trox-box">
+      <div class="card-label">Llista de preus Trox</div>
+      <div id="trox-status" style="font-size:12px;color:var(--text2);"></div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="document.getElementById('trox-file-input').click()">Carregar llista nova (.xlsx)</button>
+        <button class="btn btn-sm" id="trox-reset-btn" onclick="resetFixedList(8)" style="display:none;">Tornar a la llista integrada</button>
+      </div>
+      <input type="file" id="trox-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadFixedList(8, this.files[0]);this.value=''">
     </div>
 
     <div class="coef-box" id="tarifa-box">
@@ -514,38 +529,50 @@ const PETT_DB = []; // dades fora del repo
 
 
 const BELLACER_DEFAULT = null; // dades fora del repo
+// Llista de preus Trox: oferta oficial Pettinaroli 03J07082026 (07.08.2026), només els articles del PDF.
+// pv = PRECIO NETO DESDE PLATAFORMA LKN BARCELONA, pc = PRECIO DIRECTO PETTINAROLI ITALIA.
+const TROX_SUBST = { from: '6032050216', to: 'V542O2Q001C', desc: 'V542O2Q C4MM-230V-2FILI ATT.PETTINAROLI-NC-2W-VA80-L1M' };
+const TROX_DEFAULT = null; // dades fora del repo
 
-// ─── BELLACER: llista de preus fixos ─────────────────────
-// Bellacer sempre treballa amb els articles i preus d'aquesta llista.
-// Clau = REF.FABRICANT (codi Pettinaroli). pv = preu venda (PRECIO NETO COMPRA
-// BELLACER DESDE PLATAFORMA LKN BARCELONA), pc = preu compra (PRECIO DIRECTO
-// PETTINAROLI ITALIA). Es pot substituir per una llista nova des de la pantalla
-// inicial (es desa al navegador); la integrada és el valor per defecte.
-function getBellacerList() {
+// ─── CLIENTS AMB LLISTA DE PREUS FIXOS (Bellacer, Trox) ──────────────
+// Aquests clients sempre treballen amb els articles i preus de la seva llista.
+// Clau = REF.FABRICANT (codi Pettinaroli). pv = preu venda, pc = preu compra
+// (PRECIO DIRECTO PETTINAROLI ITALIA). Es pot substituir per una llista nova des
+// de la pantalla inicial (es desa al navegador); la integrada és el valor per defecte.
+//   Bellacer (mode 7): venda = PRECIO NETO COMPRA BELLACER DESDE PLATAFORMA LKN BARCELONA
+//   Trox (mode 8):     venda = PRECIO NETO DESDE PLATAFORMA LKN BARCELONA
+const FIXED_CLIENTS = {
+  7: { name: 'Bellacer', key: 'lkn_bellacer_list', prefix: 'bellacer', def: () => BELLACER_DEFAULT },
+  8: { name: 'Trox',     key: 'lkn_trox_list',     prefix: 'trox',     def: () => TROX_DEFAULT }
+};
+function fixedCfg(n) { return FIXED_CLIENTS[n == null ? scenario : n]; }
+function getFixedList(n) {
+  const cfg = fixedCfg(n);
   try {
-    const o = JSON.parse(localStorage.getItem('lkn_bellacer_list') || 'null');
+    const o = JSON.parse(localStorage.getItem(cfg.key) || 'null');
     if (o && o.items && Object.keys(o.items).length) return { ...o, custom: true };
   } catch {}
-  return { ...BELLACER_DEFAULT, custom: false };
+  return { ...cfg.def(), custom: false };
 }
-function bellacerLookup(code) {
+function fixedLookup(code) {
   if (!code) return null;
   const c = String(code).trim().toUpperCase();
-  return getBellacerList().items[c] || null;
+  return getFixedList().items[c] || null;
 }
-// Llegeix l'Excel de Bellacer: busca la fila de capçalera (CODIGO) i les
-// columnes de preu pel seu nom, així no depèn de la posició.
-function parseBellacerWorkbook(wb) {
+// Llegeix l'Excel d'un client de preus fixos: busca la fila de capçalera
+// (CODIGO) i les columnes de preu pel seu nom, així no depèn de la posició.
+function parseFixedWorkbook(wb) {
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
-  const up = v => String(v == null ? '' : v).toUpperCase();
+  const up = v => String(v == null ? '' : v).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
   const hi = rows.findIndex(r => r.some(c => up(c).trim() === 'CODIGO'));
   if (hi < 0) throw new Error('No trobo la columna CODIGO');
   const h = rows[hi];
   const iCode = h.findIndex(c => up(c).trim() === 'CODIGO');
   const iPc = h.findIndex(c => up(c).includes('DIRECTO PETTINAROLI'));
-  const iPv = h.findIndex(c => up(c).includes('NETO COMPRA BELLACER'));
-  if (iPc < 0 || iPv < 0) throw new Error('No trobo les columnes de preu (DIRECTO PETTINAROLI / NETO COMPRA BELLACER)');
+  let iPv = h.findIndex(c => up(c).includes('NETO COMPRA BELLACER'));
+  if (iPv < 0) iPv = h.findIndex(c => up(c).includes('NETO') && !up(c).includes('DIRECTO')); // Trox: PRECIO NETO DESDE PLATAFORMA LKN BARCELONA
+  if (iPc < 0 || iPv < 0) throw new Error('No trobo les columnes de preu (DIRECTO PETTINAROLI / PRECIO NETO)');
   const iFig = h.findIndex(c => up(c).trim() === 'FIGURA'), iMed = h.findIndex(c => up(c).trim() === 'MEDIDA');
   const items = {}; let skipped = 0;
   for (let i = hi + 1; i < rows.length; i++) {
@@ -559,38 +586,54 @@ function parseBellacerWorkbook(wb) {
     items[c] = { d, pv: Math.round(pv * 1e6) / 1e6, pc: Math.round(pc * 1e6) / 1e6 };
   }
   let valid = '';
-  for (const r of rows) for (const c of r) { const m = up(c).match(/VALIDOS HASTA\s+(\d{1,2}\/\d{1,2}\/\d{4})/); if (m) valid = m[1]; }
+  for (const r of rows) {
+    for (let k = 0; k < r.length; k++) {
+      const t = up(r[k]);
+      let m = t.match(/VALIDOS HASTA\s+(\d{1,2}\/\d{1,2}\/\d{4})/) || t.match(/VALIDEZ:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/);
+      if (m) { valid = m[1]; continue; }
+      if (/^VALIDEZ:?\s*$/.test(t.trim())) { // la data és a la cel·la del costat (text o data d'Excel)
+        for (let j = k + 1; j < r.length; j++) {
+          const v = r[j]; if (v == null || v === '') continue;
+          if (typeof v === 'number' && v > 30000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 86400000)); valid = d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + '/' + d.getUTCFullYear(); }
+          else { const mm = String(v).match(/(\d{1,2}\/\d{1,2}\/\d{4})/); if (mm) valid = mm[1]; }
+          break;
+        }
+      }
+    }
+  }
   return { meta: { valid, source: '' }, items, skipped };
 }
 function parseDMY(str) { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(str || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1], 23, 59, 59) : null; }
-function bellacerListExpired() { const d = parseDMY(getBellacerList().meta.valid); return !!d && d < new Date(); }
-function renderBellacerStatus() {
-  const el = document.getElementById('bellacer-status'); if (!el) return;
-  const l = getBellacerList();
-  const n = Object.keys(l.items).length;
-  const exp = bellacerListExpired();
-  el.innerHTML = `${l.custom ? 'Llista carregada' : 'Llista integrada'}: <b>${n} articles</b>` +
+function fixedListExpired(n) { const d = parseDMY(getFixedList(n).meta.valid); return !!d && d < new Date(); }
+function renderFixedStatus(n) {
+  const cfg = fixedCfg(n);
+  const el = document.getElementById(cfg.prefix + '-status'); if (!el) return;
+  const l = getFixedList(n);
+  const cnt = Object.keys(l.items).length;
+  const exp = fixedListExpired(n);
+  el.innerHTML = `${l.custom ? 'Llista carregada' : 'Llista integrada'}: <b>${cnt} articles</b>` +
     (l.meta.valid ? ` · preus vàlids fins al ${esc(l.meta.valid)}` : '') +
     (exp ? ' <span style="color:var(--danger);font-weight:600;">⚠ CADUCADA — carrega la llista nova</span>' : '');
-  const rb = document.getElementById('bellacer-reset-btn'); if (rb) rb.style.display = l.custom ? '' : 'none';
+  const rb = document.getElementById(cfg.prefix + '-reset-btn'); if (rb) rb.style.display = l.custom ? '' : 'none';
 }
-function loadBellacerList(file) {
+function loadFixedList(n, file) {
   if (!file) return;
+  const cfg = fixedCfg(n);
   const reader = new FileReader();
   reader.onload = e => {
     try {
-      const r = parseBellacerWorkbook(XLSX.read(e.target.result, { type: 'array' }));
-      const n = Object.keys(r.items).length;
-      if (!n) throw new Error('No s\'ha trobat cap article amb preu');
+      const r = parseFixedWorkbook(XLSX.read(e.target.result, { type: 'array' }));
+      const cnt = Object.keys(r.items).length;
+      if (!cnt) throw new Error('No s\'ha trobat cap article amb preu');
       r.meta.source = file.name;
-      localStorage.setItem('lkn_bellacer_list', JSON.stringify({ meta: r.meta, items: r.items }));
-      renderBellacerStatus();
-      alert(`Llista carregada: ${n} articles` + (r.skipped ? ` (${r.skipped} files saltades per codi o preu no vàlid)` : ''));
+      localStorage.setItem(cfg.key, JSON.stringify({ meta: r.meta, items: r.items }));
+      renderFixedStatus(n);
+      alert(`Llista de ${cfg.name} carregada: ${cnt} articles` + (r.skipped ? ` (${r.skipped} files saltades per codi o preu no vàlid)` : ''));
     } catch (err) { alert('Error llegint la llista: ' + err.message); }
   };
   reader.readAsArrayBuffer(file);
 }
-function resetBellacerList() { localStorage.removeItem('lkn_bellacer_list'); renderBellacerStatus(); }
+function resetFixedList(n) { localStorage.removeItem(fixedCfg(n).key); renderFixedStatus(n); }
 
 // ─── TARIFA PVP PETTINAROLI + REVISIÓ DE PVP ─────────────
 // Per a clients que envien la comanda amb PVP de tarifa i un descompte.
@@ -856,8 +899,8 @@ window.onload = async () => {
 // Modes de treball. Els antics escenaris 1, 2 i 3 (Control de costos) eren
 // idèntics al codi i s'han fusionat en el mode 1. Els valors 2 i 3 només
 // poden aparèixer en comandes antigues de l'historial: normSc() els tradueix.
-const SC_BUTTONS = [1, 4, 5, 7, 6];
-const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls', 6: 'Recompra', 7: 'Bellacer' };
+const SC_BUTTONS = [1, 4, 5, 7, 8, 6];
+const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls', 6: 'Recompra', 7: 'Bellacer', 8: 'Trox' };
 function normSc(n) { n = Number(n); return (n === 2 || n === 3) ? 1 : n; }
 function scName(n) { return SC_NAMES[normSc(n)] || String(n); }
 function isCC()    { return normSc(scenario) === 1; }
@@ -865,6 +908,9 @@ function isAgent() { return scenario === 4; }
 function isJCI()   { return scenario === 5; }
 function isRecompra() { return scenario === 6; }
 function isBellacer() { return scenario === 7; }
+function isTrox() { return scenario === 8; }
+// Modes amb llista de preus fixos de venda i compra (Bellacer, Trox)
+function isFixedList() { return isBellacer() || isTrox(); }
 // Modes on el preu de compra = preu de venda × coeficient (orderData.coef)
 function usesCoef() { return isAgent() || isRecompra(); }
 
@@ -878,7 +924,8 @@ function selectScenario(n) {
   document.getElementById('coef-box').classList.toggle('visible', n === 4 || n === 6);
   document.getElementById('excel-box').classList.toggle('visible', n === 1);
   document.getElementById('bellacer-box').classList.toggle('visible', n === 7);
-  if (n === 7) renderBellacerStatus();
+  document.getElementById('trox-box').classList.toggle('visible', n === 8);
+  if (FIXED_CLIENTS[n]) renderFixedStatus(n);
   document.getElementById('tarifa-box').classList.toggle('visible', n === 4);
   if (n === 4) renderTarifaStatus();
   updateDropzoneText();
@@ -1462,8 +1509,8 @@ function populateValidation() {
       }
       // Try to resolve code from mapping table
       // Recompra: els codis ja són LKN de l'A3, no es reinterpreten.
-      // Bellacer: REF.FABRICANT és el codi Pettinaroli exacte (es resol a la BD Pettinaroli).
-      const mapped = (orderData._exact || isBellacer()) ? null : resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
+      // Bellacer/Trox: REF.FABRICANT és el codi Pettinaroli exacte (es resol a la BD Pettinaroli).
+      const mapped = (orderData._exact || isFixedList()) ? null : resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
       if (mapped && !l._pett_resolved) {
         l._mapped = true;
         l._original_code = l.code;
@@ -1472,14 +1519,25 @@ function populateValidation() {
       return { ...l, id: i };
     });
 
-  // Bellacer: preus de venda i compra fixos de la llista, per REF.FABRICANT.
+  // Bellacer/Trox: preus de venda i compra fixos de la llista, per REF.FABRICANT.
   // Es fa ABANS que renderLines() resolgui el codi a PF-xxxxx, perquè la
   // clau de la llista és el codi Pettinaroli original.
   const bellacerMissing = [];
-  if (isBellacer()) {
+  const troxSubst = [];
+  if (isFixedList()) {
     lines.forEach(l => {
       if (isPortsLine(l)) return;
-      const hit = bellacerLookup(l.code) || bellacerLookup(l.client_code);
+      // Trox: error conegut del client. Demana 6032050216 (Actuador A542O2S, VA80-230V)
+      // i s'ha de servir el V542O2Q001C (V542O2Q C4MM-230V-2FILI ATT.PETTINAROLI-NC-2W-VA80-L1M).
+      if (isTrox()) {
+        const norm = v => String(v || '').trim().toUpperCase();
+        if (norm(l.code) === TROX_SUBST.from || norm(l.client_code) === TROX_SUBST.from || /A542O2S/.test(norm(l.description))) {
+          troxSubst.push(l.code || l.client_code || TROX_SUBST.from);
+          l._original_code = l.code; l.client_code = TROX_SUBST.from;
+          l.code = TROX_SUBST.to; l.description = TROX_SUBST.desc; l._subst = true;
+        }
+      }
+      const hit = fixedLookup(l.code) || fixedLookup(l.client_code);
       l._bref = String(l.code || '').trim();
       if (hit) { l.unit_price = hit.pv; l.buy_price = hit.pc; l._bellacer = true; }
       else { l.unit_price = 0; l.buy_price = 0; l._bellacer = false; bellacerMissing.push(l.code || l.client_code || '(sense codi)'); }
@@ -1501,6 +1559,9 @@ function populateValidation() {
   if (scenario === 5 && !hasPortes) {
     // Escenari 5 (JCI): sempre ports
     lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 15.00, discount: 0, unit: 'UN', _ports: true });
+  } else if (isTrox() && !hasPortes) {
+    // Trox: sempre 20€ de ports, sigui quin sigui l'import
+    lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
   } else if (isBellacer() && !hasPortes) {
     // Bellacer: comandes de menys de 400€ → 20€ de ports
     const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
@@ -1533,12 +1594,18 @@ function populateValidation() {
     notice.textContent = '⚠ Atenció: Ja existeix una comanda amb la mateixa referència i client a l\'historial. Podria ser un duplicat.';
     document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
   }
-  // Bellacer: articles fora de la llista i llista caducada
-  if (isBellacer() && (bellacerMissing.length || bellacerListExpired())) {
+  if (troxSubst.length) {
     const notice = document.createElement('div');
     notice.className = 'notice warn';
-    notice.textContent = (bellacerListExpired() ? '⚠ La llista de preus de Bellacer està caducada (vàlida fins al ' + getBellacerList().meta.valid + '). ' : '') +
-      (bellacerMissing.length ? '⚠ Articles que NO són a la llista de Bellacer (preu 0, cal revisar-los): ' + bellacerMissing.join(', ') + '.' : '');
+    notice.textContent = '⚠ Error conegut de Trox: l\'article ' + TROX_SUBST.from + ' (Actuador A542O2S, VA80-230V) s\'ha substituït per ' + TROX_SUBST.to + ' (' + TROX_SUBST.desc + ') a ' + troxSubst.length + ' línia/es.';
+    document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
+  }
+  // Bellacer/Trox: articles fora de la llista i llista caducada
+  if (isFixedList() && (bellacerMissing.length || fixedListExpired())) {
+    const notice = document.createElement('div');
+    notice.className = 'notice warn';
+    notice.textContent = (fixedListExpired() ? '⚠ La llista de preus de ' + fixedCfg().name + ' està caducada (vàlida fins al ' + getFixedList().meta.valid + '). ' : '') +
+      (bellacerMissing.length ? '⚠ Articles que NO són a la llista de ' + fixedCfg().name + ' (preu 0, cal revisar-los): ' + bellacerMissing.join(', ') + '.' : '');
     document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
   }
 }
@@ -1596,7 +1663,7 @@ function renderLines() {
   // Cercar a la DB Pettinaroli SEMPRE als escenaris 4 i 5 (comandes per PDF),
   // i també si el client és Pettinaroli. Als escenaris 1-3 (CC) els codis ja
   // són LKN de l'Excel i marcar-los com "no trobats" era confús i arriscat.
-  const isPett = scenario === 4 || scenario === 5 || isBellacer() || (!isRecompra() && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI'));
+  const isPett = scenario === 4 || scenario === 5 || isFixedList() || (!isRecompra() && (orderData.client_name || '').toUpperCase().includes('PETTINAROLI'));
   lines.forEach((l, i) => {
     const bp = getBuyPrice(l);
     const disc = getDiscount(l);
@@ -1627,9 +1694,9 @@ function renderLines() {
     // Price validation
     let priceStyle = 'width:80px;';
     let priceTitle = '';
-    if (isBellacer() && l._bellacer === false && !isPortsLine(l)) {
+    if (isFixedList() && l._bellacer === false && !isPortsLine(l)) {
       priceStyle += 'background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
-      priceTitle = 'Article no trobat a la llista de preus de Bellacer — introdueix el preu manualment';
+      priceTitle = 'Article no trobat a la llista de preus de ' + fixedCfg().name + ' — introdueix el preu manualment';
     }
     const pvpR = pvpCheck(l);
     if (pvpR && pvpR.state === 'diff') {
@@ -1678,7 +1745,7 @@ function renderLines() {
       <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
       <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
       <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" style="width:65px;"></td>
-      <td><input type="text" inputmode="decimal" value="${(isBellacer() || l._dto > 0) ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
+      <td><input type="text" inputmode="decimal" value="${(isFixedList() || l._dto > 0) ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
       <td class="total-sell" style="white-space:nowrap;">${fmt(totalSell)} €</td>
       <td class="buy-price buy-divider">${bp}</td>
       <td class="total-buy" style="white-space:nowrap;">${totalBuyTxt}</td>
@@ -1715,7 +1782,7 @@ function buyInfo(l) {
   if (isCC()) {
     return { rule: 'file', unit: l.buy_price > 0 ? l.buy_price : null, dto: 0 };
   }
-  if (isBellacer()) { // Preu de compra fix de la llista (PRECIO DIRECTO PETTINAROLI)
+  if (isFixedList()) { // Preu de compra fix de la llista (PRECIO DIRECTO PETTINAROLI)
     if (isPortsLine(l)) return { rule: 'ports', unit: sell, dto: 0 };
     return { rule: 'file', unit: l.buy_price > 0 ? l.buy_price : null, dto: 0 };
   }
@@ -1815,7 +1882,7 @@ function getSupplier() {
     const s = getRecompraSupplier();
     return s.code ? `${s.name} (${s.code})` : (s.name || '—');
   }
-  if (isAgent() || isJCI() || isBellacer()) return 'Pettinaroli (2262)';
+  if (isAgent() || isJCI() || isFixedList()) return 'Pettinaroli (2262)';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return 'Pettinaroli (2262)';
   return 'Assignat per article a A3';
@@ -2364,7 +2431,7 @@ function onRecompraSupplierInput() {
 
 function getSupplierCode() {
   if (isRecompra()) return getRecompraSupplier().code;
-  if (isAgent() || isJCI() || isBellacer()) return '2262';
+  if (isAgent() || isJCI() || isFixedList()) return '2262';
   const cn = (orderData.client_name || '').toUpperCase();
   if (cn.includes('PETTINAROLI')) return '2262';
   return '';
