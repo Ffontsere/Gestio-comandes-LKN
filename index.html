@@ -449,6 +449,7 @@
             <tr>
               <th style="width:60px;"></th>
               <th>Codi article</th>
+              <th>Cod. Pettinaroli</th>
               <th style="min-width:180px;">Descripció</th>
               <th>Ut.</th>
               <th>Unitats</th>
@@ -774,6 +775,27 @@ function searchPettDB(code, desc) {
     if (partials.length === 1) return { ...partials[0], match: 'partial' };
   }
   return null;
+}
+
+// Codi Pettinaroli (Ref.Proveïdor) d'una línia, a partir del codi LKN (PF-xxxx) de PETT_DB.
+// Si el codi de la línia ja és una ref. Pettinaroli sense resoldre, es retorna tal qual.
+// Les línies de ports i els codis desconeguts retornen ''.
+let _pettRefIdx = null;
+function pettRefOfLine(l) {
+  if (!l || isPortsLine(l)) return '';
+  const c = String(l.code || '').trim().toUpperCase();
+  if (!c) return '';
+  if (!_pettRefIdx) {
+    _pettRefIdx = { lkn: new Map(), ref: new Map() };
+    PETT_DB.forEach(e => {
+      if (e.ref) { _pettRefIdx.lkn.set(e.lkn.trim().toUpperCase(), e.ref); _pettRefIdx.ref.set(e.ref.trim().toUpperCase(), e.ref); }
+    });
+  }
+  return _pettRefIdx.lkn.get(c) || _pettRefIdx.ref.get(c) || '';
+}
+function updatePettRef(i) {
+  const td = document.getElementById('pref-' + i);
+  if (td) td.textContent = pettRefOfLine(lines[i]);
 }
 
 // ─── STATE ───────────────────────────────────────────────
@@ -1651,7 +1673,8 @@ function renderLines() {
         <div style="color:var(--text3);font-size:11px;display:inline-block;vertical-align:middle;margin-left:4px;">${i+1}</div>
         ${portsBadge}
       </td>
-      <td><input value="${esc(l.code||'')}" data-original="${esc(l.code||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${codeTitle}"></td>
+      <td><input value="${esc(l.code||'')}" data-original="${esc(l.code||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';updatePettRef(${i});" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${codeTitle}"></td>
+      <td class="pett-ref" id="pref-${i}" style="white-space:nowrap;font-size:12px;color:var(--text2);">${esc(pettRefOfLine(l))}</td>
       <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
       <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
       <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" style="width:65px;"></td>
@@ -2150,8 +2173,8 @@ function exportA3() {
 
   // Format de la comanda de venda (sense columna Ut.):
   //   files 2-7 = capçalera; 6 (Transportista) i 7 (Portes) es deixen en blanc
-  //   perquè l'usuari les ompli a mà. Taula: A Article · B Descripció ·
-  //   C Unitats · D Preu venda · E Total línia.
+  //   perquè l'usuari les ompli a mà. Taula: A Article · B Cod. Pettinaroli ·
+  //   C Descripció · D Unitats · E Preu venda · F Total línia.
   const aoa = [
     ['COMANDA DE VENDA — LKN Sistemes'],
     ['Client:', clientName],
@@ -2161,14 +2184,14 @@ function exportA3() {
     ['Transportista:'],
     ['Portes:'],
     [],
-    ['Article', 'Descripció', 'Unitats', 'Preu venda', 'Total línia'],
+    ['Article', 'Cod. Pettinaroli', 'Descripció', 'Unitats', 'Preu venda', 'Total línia'],
   ];
   const headerRow   = aoa.length;            // fila 1-based de la capçalera (9)
   const firstData   = headerRow + 1;
-  lines.forEach(l => aoa.push([l.code||'', l.description||'', l.quantity||0, l.unit_price||0, null]));
+  lines.forEach(l => aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, l.unit_price||0, null]));
   const lastData    = headerRow + lines.length;
   aoa.push([]);
-  aoa.push(['', '', '', 'TOTAL', null]);
+  aoa.push(['', '', '', '', 'TOTAL', null]);
   const totalRow    = aoa.length;
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -2177,26 +2200,26 @@ function exportA3() {
   for (let i = 0; i < lines.length; i++) {
     const r = firstData + i, l = lines[i];
     const v = (l.quantity||0) * (l.unit_price||0);
-    ws['E' + r] = { t: 'n', f: `C${r}*D${r}`, v: v, z: _XLS_CURRENCY_FMT };
-    if (ws['D' + r]) ws['D' + r].z = _XLS_CURRENCY_FMT;
+    ws['F' + r] = { t: 'n', f: `D${r}*E${r}`, v: v, z: _XLS_CURRENCY_FMT };
+    if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
   }
   if (lines.length > 0) {
     const tot = lines.reduce((s,l) => s + (l.quantity||0)*(l.unit_price||0), 0);
-    ws['E' + totalRow] = { t: 'n', f: `SUM(E${firstData}:E${lastData})`, v: tot, z: _XLS_CURRENCY_FMT };
+    ws['F' + totalRow] = { t: 'n', f: `SUM(F${firstData}:F${lastData})`, v: tot, z: _XLS_CURRENCY_FMT };
   }
 
   // Amplades i alçada del títol (com l'Excel de referència)
-  ws['!cols'] = [{wch:14},{wch:63.28},{wch:9},{wch:13},{wch:14}];
+  ws['!cols'] = [{wch:14},{wch:16},{wch:63.28},{wch:9},{wch:13},{wch:14}];
   ws['!rows'] = [{ hpt: 18.75 }];
 
   // Estils
   if (ws['A1']) ws['A1'].s = _XLS_TITLE_STYLE;
   for (let r = 2; r <= 7; r++) if (ws['A' + r]) ws['A' + r].s = _XLS_META_STYLE;
-  ['A','B','C','D','E'].forEach(c => { const ref = c + headerRow; if (ws[ref]) ws[ref].s = _XLS_HEADER_STYLE; });
-  ['D','E'].forEach(c => { const ref = c + totalRow; if (ws[ref]) ws[ref].s = _XLS_TOTAL_STYLE; });
+  ['A','B','C','D','E','F'].forEach(c => { const ref = c + headerRow; if (ws[ref]) ws[ref].s = _XLS_HEADER_STYLE; });
+  ['E','F'].forEach(c => { const ref = c + totalRow; if (ws[ref]) ws[ref].s = _XLS_TOTAL_STYLE; });
 
   // Fusió del títol
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }];
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Comanda venda');
@@ -2234,8 +2257,8 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
   const isJCI5       = isJCI();
 
   const headerCols = isJCI5
-    ? ['Article', 'Descripció', 'Unitats', 'Preu', 'Dto. %', 'Total línia']
-    : ['Article', 'Descripció', 'Unitats', 'Preu compra', 'Total línia'];
+    ? ['Article', 'Cod. Pettinaroli', 'Descripció', 'Unitats', 'Preu', 'Dto. %', 'Total línia']
+    : ['Article', 'Cod. Pettinaroli', 'Descripció', 'Unitats', 'Preu compra', 'Total línia'];
 
   const aoa = [
     ['COMANDA DE COMPRA — LKN Sistemes'],
@@ -2253,15 +2276,15 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
   compraLines.forEach(l => {
     if (isJCI5) {
       const dto = getJCIDiscount(l.code, l.description);
-      aoa.push([l.code||'', l.description||'', l.quantity||0, l.unit_price||0, dto/100, null]);
+      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, l.unit_price||0, dto/100, null]);
     } else {
-      aoa.push([l.code||'', l.description||'', l.quantity||0, getLineBuyPrice(l), null]);
+      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, getLineBuyPrice(l), null]);
     }
   });
   const lastData = headerRow + compraLines.length;
 
   aoa.push([]);
-  aoa.push(isJCI5 ? ['', '', '', '', 'TOTAL', null] : ['', '', '', 'TOTAL', null]);
+  aoa.push(isJCI5 ? ['', '', '', '', '', 'TOTAL', null] : ['', '', '', '', 'TOTAL', null]);
   const totalRow = aoa.length;
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -2272,20 +2295,20 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
     if (isJCI5) {
       const dto = getJCIDiscount(l.code, l.description);
       const v = (l.quantity||0) * (l.unit_price||0) * (1 - dto/100);
-      ws['F' + r] = { t: 'n', f: `C${r}*D${r}*(1-E${r})`, v: v, z: _XLS_CURRENCY_FMT };
-      if (ws['E' + r]) ws['E' + r].z = '0%';
-      if (ws['D' + r]) ws['D' + r].z = _XLS_CURRENCY_FMT;
+      ws['G' + r] = { t: 'n', f: `D${r}*E${r}*(1-F${r})`, v: v, z: _XLS_CURRENCY_FMT };
+      if (ws['F' + r]) ws['F' + r].z = '0%';
+      if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
     } else {
       const buyUnit = getLineBuyPrice(l);
       const v = (l.quantity||0) * buyUnit;
-      ws['E' + r] = { t: 'n', f: `C${r}*D${r}`, v: v, z: _XLS_CURRENCY_FMT };
-      if (ws['D' + r]) ws['D' + r].z = _XLS_CURRENCY_FMT;
+      ws['F' + r] = { t: 'n', f: `D${r}*E${r}`, v: v, z: _XLS_CURRENCY_FMT };
+      if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
     }
   }
 
   // Total
   if (compraLines.length > 0) {
-    const totalCol = isJCI5 ? 'F' : 'E';
+    const totalCol = isJCI5 ? 'G' : 'F';
     let tot;
     if (isJCI5) {
       tot = compraLines.reduce((s,l) => {
@@ -2305,18 +2328,18 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
 
   // Amplades
   ws['!cols'] = isJCI5
-    ? [{wch:14},{wch:50},{wch:9},{wch:13},{wch:9},{wch:14}]
-    : [{wch:14},{wch:50},{wch:9},{wch:13},{wch:14}];
+    ? [{wch:14},{wch:16},{wch:50},{wch:9},{wch:13},{wch:9},{wch:14}]
+    : [{wch:14},{wch:16},{wch:50},{wch:9},{wch:13},{wch:14}];
 
   // Estils
   if (ws['A1']) ws['A1'].s = _XLS_TITLE_STYLE;
   for (let r = 2; r <= 6; r++) if (ws['A' + r]) ws['A' + r].s = _XLS_META_STYLE;
-  const cols = isJCI5 ? ['A','B','C','D','E','F'] : ['A','B','C','D','E'];
+  const cols = isJCI5 ? ['A','B','C','D','E','F','G'] : ['A','B','C','D','E','F'];
   cols.forEach(c => { const ref = c + headerRow; if (ws[ref]) ws[ref].s = _XLS_HEADER_STYLE; });
-  const totalCols = isJCI5 ? ['E','F'] : ['D','E'];
+  const totalCols = isJCI5 ? ['F','G'] : ['E','F'];
   totalCols.forEach(c => { const ref = c + totalRow; if (ws[ref]) ws[ref].s = _XLS_TOTAL_STYLE; });
 
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: isJCI5 ? 5 : 4 } }];
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: isJCI5 ? 6 : 5 } }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Comanda compra');
