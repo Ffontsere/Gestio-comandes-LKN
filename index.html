@@ -817,7 +817,95 @@ function searchPettDB(code, desc) {
     // Si hi ha més d'una coincidència parcial, és ambigu: no resolem cap
     if (partials.length === 1) return { ...partials[0], match: 'partial' };
   }
+  // 4. Agent comercial: el client (o l'oferta de Pettinaroli) només porta la ref. curta
+  // de família (92L1, VT194P4, 663...) i la mida a la descripció.
+  if (isAgent()) {
+    const f = resolveByModelSize(code, desc);
+    if (f) return f;
+  }
   return null;
+}
+
+// ─── Resolució per model + mida (refs. curtes d'ofertes Pettinaroli) ───
+// Catàleg: PETT_DB (té codi PF) + llista Bellacer integrada (només codi Pettinaroli).
+let _modelIdx = null, _modelIdxKey = null;
+function _normTxt(s) {
+  return String(s == null ? '' : s).toUpperCase()
+    .replace(/[´`‘’”″“]/g, '"')
+    .replace(/(\d)\.(\d{3})(?!\d)/g, '$1$2')      // 14.000 -> 14000, 1.850L/H -> 1850L/H
+    .replace(/(\d) (\d\/\d)/g, '$1.$2')           // 1 1/4 -> 1.1/4
+    .replace(/\s+/g, ' ');
+}
+function _buildModelIdx() {
+  let items = {};
+  try { items = (getFixedList(7) || {}).items || {}; } catch (e) {}
+  const key = Object.keys(items).length + '|' + PETT_DB.length;
+  if (_modelIdx && _modelIdxKey === key) return _modelIdx;
+  const byRef = new Map();
+  PETT_DB.forEach(e => {
+    if (!e.ref) return;
+    const r = e.ref.toUpperCase();
+    if (!byRef.has(r)) byRef.set(r, { ref: e.ref, lkn: e.lkn, desc: e.desc, txt: _normTxt(e.desc) });
+    else byRef.get(r).txt += ' | ' + _normTxt(e.desc);
+  });
+  Object.keys(items).forEach(k => {
+    const r = k.toUpperCase();
+    const d = _normTxt(items[k].d || '');
+    if (!byRef.has(r)) byRef.set(r, { ref: k, lkn: '', desc: items[k].d || '', txt: d });
+    else byRef.get(r).txt += ' | ' + d;
+  });
+  _modelIdx = [...byRef.values()];
+  _modelIdxKey = key;
+  return _modelIdx;
+}
+function _hasWord(txt, w) {
+  return new RegExp('(^|[^A-Z0-9])' + w.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&') + '($|[^A-Z0-9])').test(txt);
+}
+function _sizeTokens(t) {
+  const out = { inch: [], dn: [], flow: [], kv: [] };
+  let m;
+  const reI = /(\d+(?:\.\d+)?(?:\/\d+)?)\s*"/g;
+  while ((m = reI.exec(t))) out.inch.push(m[1] + '"');
+  const reD = /DN\s*(\d+)/g;
+  while ((m = reD.exec(t))) out.dn.push('DN' + m[1]);
+  const reF = /(\d+)\s*L\/H/g;
+  while ((m = reF.exec(t))) out.flow.push(m[1]);
+  const reK = /KV\s*(\d+(?:[.,]\d+)?)/g;
+  while ((m = reK.exec(t))) out.kv.push(m[1].replace(',', '.'));
+  return out;
+}
+function _inchIn(txt, tok) {
+  const esc = tok.replace(/[./]/g, '\\$&');
+  return new RegExp('(^|[^0-9./])' + esc).test(txt);
+}
+// Retorna { ref, lkn, desc, match:'ref', fuzzy:true, noPF } si hi ha UN únic article;
+// { match:'partial', alts } si n'hi ha diversos; null si no n'hi ha cap.
+function resolveByModelSize(code, desc) {
+  const c = _normTxt(code).trim();
+  if (!c || /^\d{10}C$/.test(c) || /^PF-/.test(c)) return null;
+  const toks = c.split(/[\s,;]+/).filter(Boolean);
+  const model = toks.filter(t => /\d/.test(t) && t.length >= 3);
+  if (!model.length) return null;
+  const soft = toks.filter(t => !/\d/.test(t) && !['TERMINATOR', 'DYNASTY', 'BLUDRIVE', '-'].includes(t) && t.length >= 3);
+  const dtxt = _normTxt((desc || '') + ' ' + c);
+  const sz = _sizeTokens(dtxt);
+  let cands = _buildModelIdx().filter(e => model.every(m => _hasWord(e.txt, m)));
+  if (!cands.length) return null;
+  // Filtres durs: mida (polzades / DN) i cabal, si la línia els porta
+  sz.inch.forEach(t => { cands = cands.filter(e => _inchIn(e.txt, t)); });
+  sz.dn.forEach(t => { cands = cands.filter(e => _hasWord(e.txt, t)); });
+  sz.flow.forEach(t => { cands = cands.filter(e => new RegExp('(^|[^0-9])' + t + '\\s*L\\/H').test(e.txt)); });
+  if (!cands.length) return null;
+  // Filtres tous: només s'apliquen si no deixen la llista buida
+  const narrow = pred => { const r = cands.filter(pred); if (r.length && r.length < cands.length) cands = r; };
+  soft.forEach(w => narrow(e => _hasWord(e.txt, w)));
+  sz.kv.forEach(k => narrow(e => new RegExp('KV\\s*' + k.replace('.', '[.,]')).test(e.txt)));
+  if (cands.length === 1) {
+    const e = cands[0];
+    return { lkn: e.lkn || e.ref, desc: e.desc, ref: e.ref, match: 'ref', fuzzy: true, noPF: !e.lkn };
+  }
+  const e = cands[0];
+  return { lkn: e.lkn || e.ref, desc: e.desc, ref: e.ref, match: 'partial', alts: cands.map(x => (x.lkn ? x.lkn + ' ' : '') + x.ref) };
 }
 
 // Codi Pettinaroli (Ref.Proveïdor) d'una línia, a partir del codi LKN (PF-xxxx) de PETT_DB.
@@ -834,7 +922,7 @@ function pettRefOfLine(l) {
       if (e.ref) { _pettRefIdx.lkn.set(e.lkn.trim().toUpperCase(), e.ref); _pettRefIdx.ref.set(e.ref.trim().toUpperCase(), e.ref); }
     });
   }
-  return _pettRefIdx.lkn.get(c) || _pettRefIdx.ref.get(c) || '';
+  return _pettRefIdx.lkn.get(c) || _pettRefIdx.ref.get(c) || (/^\d{10}C$/.test(c) ? c : '');
 }
 function updatePettRef(i) {
   const td = document.getElementById('pref-' + i);
@@ -1682,10 +1770,13 @@ function renderLines() {
         if (!l._pett_resolved) { lines[i].code = pettMatch.lkn; lines[i].description = pettMatch.desc; lines[i]._pett_resolved = true; }
         codeStyle = 'min-width:90px;background:var(--success-bg);border-color:var(--success-border);color:var(--success);';
         codeTitle = `Trobat: ${pettMatch.lkn} (${pettMatch.match === 'ref' ? 'per ref. proveïdor' : 'per codi LKN'})`;
+        if (pettMatch.fuzzy) codeTitle = `Resolt per model i mida a ${pettMatch.ref}` + (pettMatch.noPF ? ' — ATENCIÓ: aquest article no té codi PF a la BD; cal donar-lo d\'alta a l\'A3' : ` (${pettMatch.lkn})`);
+        if (pettMatch.noPF) codeStyle = 'min-width:90px;background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
       } else if (pettMatch) {
         // Coincidència PARCIAL: només suggerir, MAI sobreescriure dades
         codeStyle = 'min-width:90px;background:var(--info-bg);border-color:var(--info-border);color:var(--info);';
-        codeTitle = `Possible coincidència (no aplicada): ${pettMatch.lkn} — ${pettMatch.desc}`;
+        codeTitle = pettMatch.alts && pettMatch.alts.length > 1 ? `Hi ha ${pettMatch.alts.length} articles possibles (no aplicat): ${pettMatch.alts.join(' / ')} — tria el correcte` : `Possible coincidència (no aplicada): ${pettMatch.lkn} — ${pettMatch.desc}`;
+        if (pettMatch.alts && pettMatch.alts.length > 1) codeStyle = 'min-width:90px;background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
       } else if (!isPortsLine(l)) {
         codeStyle = 'min-width:90px;background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
         codeTitle = 'Codi no trobat a la base de dades Pettinaroli — introdueix manualment';
