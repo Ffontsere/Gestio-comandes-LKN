@@ -266,6 +266,7 @@
 <div class="topbar">
   <div class="topbar-logo">LKN Sistemes <span>— Gestió de Comandes</span></div>
   <div class="topbar-right">
+    <div class="api-status" id="check-btn" onclick="openCheck()" title="Comparar la comanda del client amb la de l'A3">✔ Validar</div>
     <div class="api-status" id="stats-btn" onclick="showStatsModal()" title="Anàlisi i gràfics">📊 Anàlisi</div>
     <div class="api-status" id="map-btn" onclick="showMapModal()" title="Taula de correspondències">🔗 Codis</div>
     <div class="api-status" id="hist-btn" onclick="showHistoryModal()" title="Historial de comandes">📋 Historial</div>
@@ -496,6 +497,33 @@
       <button class="btn" onclick="resetAll()">Cancel·lar</button>
       <button class="btn btn-success" onclick="approveOrder()">✓ Aprovar comanda</button>
     </div>
+  </div>
+
+  <!-- VALIDADOR: comanda del client vs comanda de venda A3 -->
+  <div class="step" id="step-check">
+    <div class="step-header">
+      <div class="step-title">Validar comanda · comparació directa</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-sm" onclick="resetCheck()">Nova validació</button>
+        <button class="btn btn-sm" onclick="showStep(_checkFrom)">← Tornar</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:1rem;">
+      <div class="dropzone" id="chk-drop-client" onclick="document.getElementById('chk-file-client').click()"
+        ondragover="event.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')"
+        ondrop="event.preventDefault();this.classList.remove('drag');setCheckFile('client', event.dataTransfer.files[0])">
+        <div class="dz-title">1 · Comanda del client</div><div class="dz-sub" id="chk-name-client">Arrossega o clica (PDF)</div>
+      </div>
+      <div class="dropzone" id="chk-drop-a3" onclick="document.getElementById('chk-file-a3').click()"
+        ondragover="event.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')"
+        ondrop="event.preventDefault();this.classList.remove('drag');setCheckFile('a3', event.dataTransfer.files[0])">
+        <div class="dz-title">2 · Comanda de venda A3</div><div class="dz-sub" id="chk-name-a3">Arrossega o clica (PDF)</div>
+      </div>
+    </div>
+    <input type="file" id="chk-file-client" accept=".pdf" style="display:none" onchange="setCheckFile('client', this.files[0]);this.value=''">
+    <input type="file" id="chk-file-a3" accept=".pdf" style="display:none" onchange="setCheckFile('a3', this.files[0]);this.value=''">
+    <div style="margin-bottom:1rem;"><button class="btn btn-primary" id="chk-run" onclick="runCheck()" disabled>Comparar</button> <span id="chk-msg" style="font-size:12px;color:var(--text2);"></span></div>
+    <div id="chk-result"></div>
   </div>
 
   <!-- STEP 3: DONE -->
@@ -2087,6 +2115,295 @@ function saveNewMappings() {
     ✓ ${window._pendingMappings.length} correspondència/es desada/es correctament.
   </div>`;
   window._pendingMappings = null;
+}
+
+// ─── VALIDADOR: COMANDA CLIENT vs COMANDA A3 ──────────────
+// Comparació directa de dos PDF. El del client es llegeix amb IA; el de l'A3
+// amb pdf.js (parseA3Items, sense IA). No modifica l'estat de la comanda en curs.
+let checkFiles = { client: null, a3: null };
+let _checkRun = 0;
+
+let _checkFrom = 'step-upload';
+function openCheck() {
+  const cur = document.querySelector('.step.active');
+  if (cur && cur.id !== 'step-check') _checkFrom = cur.id; // per no perdre una comanda a mig fer
+  showStep('step-check');
+}
+
+function setCheckFile(kind, file) {
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name)) { alert('Cal un fitxer PDF.'); return; }
+  checkFiles[kind] = file;
+  _checkRun++;
+  document.getElementById('chk-name-' + kind).textContent = '✓ ' + file.name;
+  document.getElementById('chk-run').disabled = !(checkFiles.client && checkFiles.a3);
+  document.getElementById('chk-result').innerHTML = '';
+  document.getElementById('chk-msg').textContent = '';
+}
+
+function resetCheck() {
+  _checkRun++;
+  checkFiles = { client: null, a3: null };
+  ['client', 'a3'].forEach(k => document.getElementById('chk-name-' + k).textContent = 'Arrossega o clica (PDF)');
+  document.getElementById('chk-run').disabled = true;
+  document.getElementById('chk-result').innerHTML = '';
+  document.getElementById('chk-msg').textContent = '';
+}
+
+// Adreça d'enviament i contacte de la capçalera del PDF de l'A3
+function parseA3Delivery(items) {
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  items = items.filter(i => norm(i.str));
+  const find = t => items.find(i => norm(i.str).startsWith(t));
+  const head = find('Dirección de envío'), cont = find('Contacto'), trans = find('Transportista');
+  const rows = list => {
+    const out = [];
+    list.sort((a, b) => b.y - a.y || a.x - b.x).forEach(i => {
+      let r = out.find(r => Math.abs(r.y - i.y) <= 2);
+      if (!r) out.push(r = { y: i.y, t: [] });
+      r.t.push(norm(i.str));
+    });
+    return out.map(r => r.t.join(' '));
+  };
+  const res = { address: '', contact: '', found: !!(head && cont) };
+  if (!res.found) return res;
+  res.address = rows(items.filter(i => i.x >= head.x - 4 && i.y < head.y - 3 && i.y > cont.y + 3)).join(', ');
+  const bottom = trans ? trans.y + 3 : cont.y - 14;
+  res.contact = rows(items.filter(i => i !== cont && i.x >= cont.x - 4 && i.y <= cont.y + 3 && i.y > bottom)).join(' ')
+    .replace(/^Contacto\s*/, '');
+  return res;
+}
+
+async function readCheckA3(file) {
+  if (typeof pdfjsLib === 'undefined') throw new Error('No s\'ha pogut carregar el lector de PDF (pdf.js).');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pages = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const tc = await (await doc.getPage(n)).getTextContent();
+    pages.push(tc.items.map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+  }
+  const r = parseA3Items(pages);
+  if (r.warnings[0] === 'NO_HEADER' || !r.lines.length) throw new Error('El segon PDF no sembla una comanda de venda de l\'A3.');
+  r.delivery = parseA3Delivery(pages[0]);
+  return r;
+}
+
+const CHECK_PROMPT = `Extreus dades d'una comanda de compra que un client envia a LKN Sistemes. Retorna ÚNICAMENT un objecte JSON vàlid, sense markdown:
+{
+ "client_name": "client",
+ "order_ref": "número de la comanda del client, amb revisió si en té",
+ "delivery_name": "nom del lloc d'entrega",
+ "delivery_street": "carrer i número de la DIRECCIÓ D'ENTREGA",
+ "delivery_postal_code": "codi postal d'entrega",
+ "delivery_city": "població d'entrega",
+ "delivery_contact": "persona de contacte de l'ENTREGA",
+ "delivery_phone": "telèfon del contacte d'entrega",
+ "net_total": número amb el total net sense IVA que declara el document, o null,
+ "lines": [{"code":"referència del fabricant/proveïdor (REF.FABRICANT, Supplier Item Code, s/ref)","client_code":"codi intern del client","description":"descripció completa","quantity":número,"unit_price":número,"discount":número}]
+}
+Regles:
+- L'adreça i el contacte són els d'ENTREGA (Delivery Address / Dirección de entrega / envío), normalment dins del mateix requadre. MAI l'adreça de LKN, la de facturació, la seu social, ni el comprador o "Creado por".
+- No inventis res: si una dada no hi és, posa "" (o null als números).
+- Inclou totes les línies d'article, una per aparició, sense agrupar. unit_price és el preu unitari abans del descompte i discount el percentatge (0 si no n'hi ha).
+- Retorna els números com a números JSON. En documents espanyols la coma pot ser separador decimal o de milers: decideix-ho comprovant que quantitat × preu quadri amb l'import de la línia.`;
+
+async function extractCheckClient(b64) {
+  const body = JSON.stringify({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 16384,
+    system: [{ type: 'text', text: CHECK_PROMPT, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: [
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+      { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
+    ]}]
+  });
+  const maxRetries = 5;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error?.message || 'HTTP ' + resp.status);
+      if (data.stop_reason === 'max_tokens') throw new Error('Resposta de la IA tallada: comanda massa llarga.');
+      const text = data.content.map(i => i.text || '').join('').replace(/```json|```/g, '').trim();
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed.lines) || !parsed.lines.length) throw new Error('No s\'han trobat línies a la comanda del client.');
+      return parsed;
+    } catch (err) {
+      if (attempt >= maxRetries) throw err;
+      await new Promise(r => setTimeout(r, Math.min(1500 * Math.pow(2, attempt - 1), 15000)));
+    }
+  }
+}
+
+const _chkText = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+const _chkKey = s => _chkText(s).replace(/[^A-Z0-9]/g, '');
+const _chkWords = s => (_chkText(s).match(/[A-Z]+|\d+/g) || []);
+const _chkNum = v => typeof v === 'number' ? v : (parseFloat(String(v || '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) || 0);
+const _chkMoney = v => v.toFixed(2).replace('.', ',') + ' €';
+
+// Tots els codis pels quals una línia del client es pot reconèixer a l'A3
+function _chkClientCodes(l, names) {
+  const out = new Set();
+  const add = v => { const k = _chkKey(v); if (k) out.add(k); };
+  [l.code, l.client_code].filter(Boolean).forEach(c => {
+    add(c);
+    names.forEach(n => add(resolveCodeFromMap(n, String(c))));
+    const hit = searchPettDB(String(c), l.description);
+    if (hit && hit.match !== 'partial') { add(hit.lkn); add(hit.ref); }
+  });
+  return out;
+}
+
+// Retorna la llista de comprovacions: { level: 'ok'|'warn'|'error', field, client, a3, note }
+function compareOrders(client, a3) {
+  const checks = [];
+  const check = (level, field, c, a, note) => checks.push({ level, field, client: c || '—', a3: a || '—', note: note || '' });
+  const who = _chkText(client.client_name + ' ' + a3.client_name);
+
+  // Referència
+  const cr = _chkKey(client.order_ref), ar = _chkKey(a3.order_ref);
+  check(cr && cr === ar ? 'ok' : (cr ? 'error' : 'warn'), 'Referència client', client.order_ref, a3.order_ref);
+
+  // Adreça d'entrega
+  const d = a3.delivery || { address: '', contact: '' };
+  const cAddr = [client.delivery_name, client.delivery_street, [client.delivery_postal_code, client.delivery_city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  if (!client.delivery_street && !client.delivery_postal_code) check('warn', 'Adreça d\'entrega', cAddr, d.address, 'La comanda del client no la indica: revisa-la a mà');
+  else {
+    const have = new Set(_chkWords(d.address));
+    const generic = new Set(['CALLE', 'CARRER', 'PASSEIG', 'PASEO', 'AVENIDA', 'AVINGUDA', 'AVDA', 'POLIGONO', 'POLIGON', 'POL', 'IND', 'INDUSTRIAL', 'NAVE', 'NAU', 'PLAZA', 'PLACA', 'CTRA', 'CARRETERA', 'NUM', 'LOS', 'LAS', 'DEL', 'DELS', 'LES']);
+    const street = _chkWords(client.delivery_street).filter(w => /^\d+$/.test(w) || (w.length > 2 && !generic.has(w)));
+    const missing = street.filter(w => !have.has(w));
+    const cp = _chkKey(client.delivery_postal_code);
+    const badCp = cp && !have.has(cp);
+    const numMissing = missing.some(w => /^\d+$/.test(w));
+    let level = 'ok', note = '';
+    if (!d.address) { level = 'error'; note = 'No s\'ha trobat adreça d\'enviament a l\'A3'; }
+    else if (badCp || numMissing) { level = 'error'; note = badCp ? 'El codi postal no coincideix' : 'El número del carrer no coincideix'; }
+    else if (missing.length) { level = 'warn'; note = 'Revisa el carrer: ' + missing.join(' ') + ' no apareix a l\'A3'; }
+    else if (!cp || !street.length) { level = 'warn'; note = 'Adreça del client incompleta: revisa-la'; }
+    check(level, 'Adreça d\'entrega', cAddr, d.address, note);
+  }
+
+  // Persona de contacte
+  const cCont = [client.delivery_contact, client.delivery_phone].filter(Boolean).join(' · ');
+  if (!cCont) check('warn', 'Persona de contacte', '', d.contact, 'La comanda del client no la indica');
+  else if (!d.contact) check('error', 'Persona de contacte', cCont, '', 'No hi ha contacte a l\'A3');
+  else {
+    const phones = s => (String(s || '').replace(/(\d)[ .\-](?=\d)/g, '$1').match(/\d{9,}/g) || []).map(p => p.slice(-9));
+    const nameWords = s => _chkWords(s).filter(w => /^[A-Z]{3,}$/.test(w) && !['TEL', 'TLF', 'TELF', 'MOVIL', 'SR', 'SRA'].includes(w));
+    const cp = phones(client.delivery_phone || client.delivery_contact), ap = phones(d.contact);
+    const cn = nameWords(client.delivery_contact), an = new Set(nameWords(d.contact));
+    const shared = cn.filter(w => an.has(w)).length;
+    const badName = cn.length && shared < Math.min(2, cn.length);
+    const badPhone = cp.length && !cp.some(p => ap.includes(p));
+    check(badName || badPhone ? 'error' : 'ok', 'Persona de contacte', cCont, d.contact,
+      [badName ? 'El nom no coincideix' : '', badPhone ? 'El telèfon no coincideix' : ''].filter(Boolean).join(' · '));
+  }
+
+  // Línies d'article (els ports es revisen a part)
+  const cAll = client.lines.map((l, i) => {
+    const qty = _chkNum(l.quantity), price = _chkNum(l.unit_price), dto = _chkNum(l.discount);
+    return { ...l, n: i + 1, qty, net: price * (1 - dto / 100), ports: isPortsLine(l) };
+  });
+  const cl = cAll.filter(l => !l.ports && l.qty > 0);
+  const al = a3.lines.filter(l => !isPortsLine(l));
+  cl.forEach(l => {
+    if (/TROX/.test(who) && _chkKey(l.code) === TROX_SUBST.from) { l._origCode = l.code; l.code = TROX_SUBST.to; l.description = TROX_SUBST.desc; l.client_code = ''; }
+    l.keys = _chkClientCodes(l, [client.client_name, a3.client_name]);
+  });
+  const used = new Set();
+  const sameCode = (c, a) => [a.code, a.supplier_ref].some(v => v && c.keys.has(_chkKey(v)));
+  const sameQty = (c, a) => Math.abs(c.qty - a.quantity) < 0.001;
+  const samePrice = (c, a) => c.net > 0 && Math.abs(c.net - a.unit_price) <= 0.0101;
+  // Passades de més a menys segura, perquè les línies repetides s'aparellin bé
+  [[(c, a) => sameCode(c, a) && sameQty(c, a) && samePrice(c, a)],
+   [(c, a) => sameCode(c, a) && sameQty(c, a)],
+   [(c, a) => sameCode(c, a)],
+   [(c, a) => sameQty(c, a) && samePrice(c, a), true]].forEach(([test, byValue]) => {
+    cl.forEach(c => {
+      if (c.match) return;
+      const a = al.find(a => !used.has(a) && test(c, a));
+      if (a) { c.match = a; c.byValue = !!byValue; used.add(a); }
+    });
+  });
+  const desc = (code, q, p) => `${code || 's/codi'} · ${q} ut × ${p > 0 ? _chkMoney(p) : 's/preu'}`;
+  cl.forEach((c, i) => {
+    const a = c.match, label = 'Línia ' + c.n;
+    const cTxt = desc(c._origCode || c.code || c.client_code, c.qty, c.net);
+    if (!a) { check('error', label, cTxt + ' — ' + (c.description || ''), '', 'Falta a l\'A3 o té el codi i les dades diferents'); return; }
+    const errs = [], warns = [];
+    if (!sameQty(c, a)) errs.push('Unitats diferents');
+    if (c.net > 0) {
+      if (!samePrice(c, a) && Math.abs(c.qty * c.net - c.qty * a.unit_price) > 0.0101) errs.push('Preu diferent');
+    } else warns.push('El client no indica preu');
+    if (c.byValue) warns.push('Revisar codi: aparellada només per unitats i preu');
+    if (c._origCode) warns.push('Substitució Trox aplicada');
+    if (al.filter(x => used.has(x)).indexOf(a) !== cl.filter(x => x.match).indexOf(c)) warns.push('Ordre diferent');
+    check(errs.length ? 'error' : warns.length ? 'warn' : 'ok', label, cTxt,
+      desc(a.code + (a.supplier_ref ? ' / ' + a.supplier_ref : ''), a.quantity, a.unit_price), errs.concat(warns).join(' · '));
+  });
+  al.filter(a => !used.has(a)).forEach(a => check('error', 'Línia A3 ' + a.lin, '', desc(a.code, a.quantity, a.unit_price) + ' — ' + a.description, 'Sobra a l\'A3: no és a la comanda del client'));
+  a3.lines.filter(l => l._a3_mismatch).forEach(l => check('warn', 'Línia A3 ' + l.lin, '', l.code, 'Unitats × preu no quadra amb el total de l\'A3'));
+
+  // Totals
+  const cTot = cl.reduce((s, l) => s + l.qty * l.net, 0);
+  const aTot = al.reduce((s, l) => s + (l.a3_total ?? l.quantity * l.unit_price), 0);
+  const tol = Math.max(0.02, cl.length * 0.005);
+  if (cl.every(l => l.net > 0)) check(Math.abs(cTot - aTot) <= tol ? 'ok' : 'error', 'Total articles', _chkMoney(cTot), _chkMoney(aTot));
+  // Control de la lectura de la IA: la suma ha de quadrar amb el total del document
+  const declared = _chkNum(client.net_total);
+  const withPorts = cTot + cAll.filter(l => l.ports).reduce((s, l) => s + l.qty * l.net, 0);
+  if (declared > 0 && Math.abs(declared - cTot) > tol && Math.abs(declared - withPorts) > tol)
+    check('warn', 'Lectura del PDF client', 'Total del document: ' + _chkMoney(declared), 'Suma de línies llegides: ' + _chkMoney(withPorts), 'Pot faltar o estar mal llegida alguna línia: revisa el PDF del client');
+
+  // Ports
+  const ports = a3.lines.filter(l => isPortsLine(l)).reduce((s, l) => s + (l.a3_total ?? l.quantity * l.unit_price), 0);
+  let expected = null;
+  if (/JOHNSON CONTROLS|\bJCI\b/.test(who)) expected = 15;
+  else if (/TROX/.test(who)) expected = 20;
+  else if (/BELLACER/.test(who)) expected = aTot < 400 ? 20 : 0;
+  check(expected === null || Math.abs(ports - expected) < 0.01 ? 'ok' : 'warn', 'Ports', expected === null ? 'Sense regla fixa' : 'Regla: ' + _chkMoney(expected), _chkMoney(ports));
+  return checks;
+}
+
+function renderCheck(checks, client, a3) {
+  const errors = checks.filter(c => c.level === 'error').length;
+  const warns = checks.filter(c => c.level === 'warn').length;
+  const tone = errors ? 'danger' : warns ? 'warn' : 'success';
+  const title = errors ? `✗ ${errors} error(s)${warns ? ` i ${warns} avís(os)` : ''}` : warns ? `⚠ Sense errors, ${warns} avís(os) a revisar` : '✓ Comanda correcta';
+  const icon = { error: '🔴', warn: '🟡', ok: '🟢' };
+  const rank = { error: 0, warn: 1, ok: 2 };
+  const td = 'style="padding:6px 8px;border-top:1px solid var(--border);vertical-align:top;"';
+  const rows = checks.slice().sort((a, b) => rank[a.level] - rank[b.level]).map(c =>
+    `<tr><td ${td}>${icon[c.level]} ${esc(c.field)}${c.note ? `<div style="font-size:11px;color:var(--text2);">${esc(c.note)}</div>` : ''}</td><td ${td}>${esc(c.client)}</td><td ${td}>${esc(c.a3)}</td></tr>`).join('');
+  document.getElementById('chk-result').innerHTML = `
+    <div style="padding:10px 12px;border-radius:var(--radius);background:var(--${tone}-bg);color:var(--${tone});font-weight:600;margin-bottom:8px;">${title}
+      <div style="font-weight:400;font-size:12px;">${esc(client.client_name || '')} · comanda A3 ${esc(a3.a3_order || '—')}</div></div>
+    <div class="card" style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+      <tr><th style="padding:6px 8px;">Camp</th><th style="padding:6px 8px;">Client</th><th style="padding:6px 8px;">A3</th></tr>${rows}</table></div>`;
+}
+
+async function runCheck() {
+  const { client, a3 } = checkFiles;
+  if (!client || !a3) return;
+  const run = ++_checkRun;
+  const btn = document.getElementById('chk-run'), msg = document.getElementById('chk-msg');
+  btn.disabled = true;
+  msg.textContent = 'Llegint els dos PDF...';
+  document.getElementById('chk-result').innerHTML = '';
+  try {
+    const a3Data = await readCheckA3(a3);   // primer l'A3: si no és vàlid, no es gasta IA
+    const b64 = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = ko; r.readAsDataURL(client); });
+    const clientData = await extractCheckClient(b64);
+    if (run !== _checkRun) return;           // s'han canviat els fitxers mentrestant
+    renderCheck(compareOrders(clientData, a3Data), clientData, a3Data);
+    msg.textContent = '';
+  } catch (err) {
+    if (run !== _checkRun) return;
+    msg.textContent = '⚠ No s\'ha pogut validar: ' + err.message;
+  }
+  btn.disabled = !(checkFiles.client && checkFiles.a3);
 }
 
 // ─── UTILS ────────────────────────────────────────────────
