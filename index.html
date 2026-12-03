@@ -73,6 +73,9 @@
   .sc-btn { padding: 0.875rem 1rem; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: all 0.15s; text-align: left; }
   .sc-btn:hover { border-color: var(--border2); background: var(--surface2); }
   .sc-btn.active { border: 2px solid var(--info); background: var(--info-bg); }
+  .sc-check { grid-column: 1 / -1; border: 2px solid var(--success-border); background: var(--success-bg); }
+  .sc-check:hover { border-color: var(--success); background: var(--success-bg); }
+  .sc-check .sc-num { color: var(--success); }
   .sc-num { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text3); margin-bottom: 3px; }
   .sc-btn.active .sc-num { color: var(--info); }
   .sc-name { font-size: 13px; font-weight: 500; color: var(--text); }
@@ -283,12 +286,7 @@
     </div>
 
     <div class="scenario-grid" style="grid-template-columns: 1fr 1fr 1fr;">
-      <div class="sc-btn active" id="sc-btn-1" onclick="selectScenario(1)">
-        <div class="sc-num">Excel</div>
-        <div class="sc-name">Control de costos</div>
-        <div class="sc-desc">Preus de venda i compra de l'Excel</div>
-      </div>
-      <div class="sc-btn" id="sc-btn-4" onclick="selectScenario(4)">
+      <div class="sc-btn active" id="sc-btn-4" onclick="selectScenario(4)">
         <div class="sc-num">PDF</div>
         <div class="sc-name">Agent comercial</div>
         <div class="sc-desc">Preu tancat + coeficient</div>
@@ -308,10 +306,20 @@
         <div class="sc-name">Trox</div>
         <div class="sc-desc">Preus fixos de venda i compra · Pettinaroli</div>
       </div>
+      <div class="sc-btn" id="sc-btn-1" onclick="selectScenario(1)">
+        <div class="sc-num">Excel</div>
+        <div class="sc-name">Control de costos</div>
+        <div class="sc-desc">Preus de venda i compra de l'Excel</div>
+      </div>
       <div class="sc-btn" id="sc-btn-6" onclick="selectScenario(6)">
         <div class="sc-num">PDF A3</div>
         <div class="sc-name">Recompra</div>
         <div class="sc-desc">Comanda de venda A3 + multiplicador · només compra</div>
+      </div>
+      <div class="sc-btn sc-check" onclick="openCheck()">
+        <div class="sc-num">✔ Revisió · 2 PDF</div>
+        <div class="sc-name">Validar comanda</div>
+        <div class="sc-desc">Compara la comanda del client amb la de venda de l'A3</div>
       </div>
     </div>
 
@@ -402,7 +410,8 @@
     <div class="card">
       <div class="card-label">Adreça d'entrega</div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:4px;">Detectada al PDF:</div>
-      <div style="font-size:13px;font-weight:500;margin-bottom:8px;" id="v-addr-detected">—</div>
+      <div style="font-size:13px;font-weight:500;margin-bottom:8px;border:1px dashed var(--border2);border-radius:var(--radius);padding:4px 8px;" id="v-addr-detected" contenteditable="true" title="Pots corregir l'adreça">—</div>
+      <input type="text" id="v-contact" placeholder="Persona de contacte i telèfon d'entrega" style="width:100%;margin-bottom:8px;padding:5px 8px;border:1px solid var(--border2);border-radius:var(--radius);font:inherit;font-size:13px;">
       <div style="font-size:12px;color:var(--text2);margin-bottom:4px;">Selecciona l'opció:</div>
       <div class="addr-chips">
         <div class="addr-chip sel" id="addr-pdf" onclick="selectAddr('pdf',this)">Adreça del PDF</div>
@@ -540,6 +549,7 @@
       <div style="margin-top:1.25rem;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
         <button class="btn" id="btn-export-venda" onclick="exportA3()">📥 Comanda venda</button>
         <button class="btn" onclick="exportA3Compra()">📥 Comanda compra</button>
+        <button class="btn btn-success" id="btn-check-order" onclick="checkApprovedOrder()">✔ Validar amb A3</button>
         <button class="btn btn-primary" onclick="resetAll()">Nova comanda</button>
       </div>
     </div>
@@ -959,7 +969,7 @@ function updatePettRef(i) {
 
 // ─── STATE ───────────────────────────────────────────────
 // API key ara viu al Worker — no cal al client
-let scenario = 1;
+let scenario = 4;
 let lines = [];
 let orderData = {};
 let pettMode = null;
@@ -1004,7 +1014,7 @@ function addPortsLine() {
 
 // ─── INIT ─────────────────────────────────────────────────
 window.onload = async () => {
-  selectScenario(1);
+  selectScenario(4);
   await kvSync.load();
   renderTarifaStatus();
 };
@@ -1015,7 +1025,7 @@ window.onload = async () => {
 // Modes de treball. Els antics escenaris 1, 2 i 3 (Control de costos) eren
 // idèntics al codi i s'han fusionat en el mode 1. Els valors 2 i 3 només
 // poden aparèixer en comandes antigues de l'historial: normSc() els tradueix.
-const SC_BUTTONS = [1, 4, 5, 7, 8, 6];
+const SC_BUTTONS = [4, 5, 7, 8, 1, 6];
 const SC_NAMES = { 1: 'Control de costos', 4: 'Agent comercial', 5: 'Johnson Controls', 6: 'Recompra', 7: 'Bellacer', 8: 'Trox' };
 function normSc(n) { n = Number(n); return (n === 2 || n === 3) ? 1 : n; }
 function scName(n) { return SC_NAMES[normSc(n)] || String(n); }
@@ -1388,8 +1398,8 @@ Format exacte:
   "client_name": "nom complet del client tal com apareix al document",
   "order_ref": "número o referència de la comanda del client. Busca en aquest ordre: 1) El requadre 'PEDIDO DE COMPRA / PURCHASE ORDER' o 'PO Number' (format JCI/Johnson Controls: inclou el número I el sufix de revisió, p.ex. 'PESA10106436 Rev.0'), 2) Pedido nº, Order, Comanda, CM/XXXXX, etc. Quan aparegui un número de comanda amb 'Rev.' o revisió, inclou'l complet.",
   "budget_ref": "número de pressupost LKN si apareix (busca: oferta nº, pressupost, ref LKN, Nº Presupuesto Proveedor)",
-  "delivery_address": "adreça d'entrega completa si apareix explícitament al document",
-  "contact_person": "persona de contacte si apareix",
+  "delivery_address": "adreça d'ENTREGA completa (carrer, número, codi postal i població) si apareix explícitament al document, sense horaris ni telèfons",
+  "contact_person": "persona de contacte i telèfon de l'ENTREGA (el del requadre d'adreça d'entrega), no el comprador ni qui crea la comanda; '' si no hi és",
   "lines": [
     {
       "code": "referència principal de l'article seguint aquesta prioritat: 1) columna REF.FABRICANT o REF.PROVEÏDOR si existeix (és la referència del fabricant), 2) Supplier Item Code o Código de material del proveedor, 3) valor després de s/ref:, ref:, referencia:, 4) codi alfanumèric de l'article. Mai usar el codi intern del client (columna CODI quan coexisteix amb REF.FABRICANT). Quan REF.FABRICANT mostra dos codis en línies consecutives (p.ex. '6202010752C' i '2010752'), extreu el primer codi (línia superior del camp).",
@@ -1552,6 +1562,7 @@ function populateValidation() {
     document.getElementById('v-sup-name').value = s.name;
   }
   document.getElementById('v-addr-detected').textContent = orderData.delivery_address || 'No detectada al PDF';
+  document.getElementById('v-contact').value = orderData.contact_person || '';
 
   const badge = document.getElementById('sc-badge');
   badge.textContent = scName(scenario);
@@ -2084,6 +2095,8 @@ function approveOrder() {
     }
   });
 
+  // Recompra parteix de l'A3: no hi ha res a validar
+  document.getElementById('btn-check-order').style.display = isRecompra() ? 'none' : '';
   showStep('step-done');
 
   // Mostrar prompt DESPRÉS de canviar step
@@ -2128,6 +2141,30 @@ function openCheck() {
   const cur = document.querySelector('.step.active');
   if (cur && cur.id !== 'step-check') _checkFrom = cur.id; // per no perdre una comanda a mig fer
   showStep('step-check');
+}
+
+// Des de "Comanda aprovada": es compara l'A3 amb les línies tal com s'han
+// editat a la validació (sense tornar a llegir el PDF del client).
+function approvedOrderData() {
+  const val = id => document.getElementById(id).value.trim();
+  let addr = (document.getElementById('v-addr-detected').textContent || '').trim();
+  if (addr === 'No detectada al PDF' || addr === '—') addr = '';
+  const cp = (addr.match(/\b\d{5}\b/) || [''])[0];
+  return {
+    approved: true,
+    client_name: val('v-name'), order_ref: val('v-ref'),
+    delivery_street: addr.replace(cp, ' ').trim(), delivery_postal_code: cp,
+    delivery_contact: val('v-contact'),
+    lines: lines.map(l => ({ code: l.code || '', description: l.description || '', quantity: l.quantity, unit_price: l.unit_price, discount: 0, _ports: isPortsLine(l) })),
+  };
+}
+
+function checkApprovedOrder() {
+  openCheck();
+  resetCheck();
+  checkFiles.client = { approved: approvedOrderData() };
+  document.getElementById('chk-name-client').textContent = '✓ Comanda aprovada (' + lines.length + ' línies editades)';
+  document.getElementById('chk-msg').textContent = 'Afegeix el PDF de l\'A3.';
 }
 
 function setCheckFile(kind, file) {
@@ -2261,6 +2298,10 @@ function compareOrders(client, a3) {
   const check = (level, field, c, a, note) => checks.push({ level, field, client: c || '—', a3: a || '—', note: note || '' });
   const who = _chkText(client.client_name + ' ' + a3.client_name);
 
+  // Si el "client" és LKN, s'ha carregat un document propi (p.ex. el PDF de l'A3 dues vegades)
+  if (/LKN SISTEMES/.test(_chkText(client.client_name)))
+    check('error', 'Document del client', client.client_name, a3.client_name, 'El primer PDF no sembla la comanda del client');
+
   // Referència
   const cr = _chkKey(client.order_ref), ar = _chkKey(a3.order_ref);
   check(cr && cr === ar ? 'ok' : (cr ? 'error' : 'warn'), 'Referència client', client.order_ref, a3.order_ref);
@@ -2304,13 +2345,14 @@ function compareOrders(client, a3) {
   // Línies d'article (els ports es revisen a part)
   const cAll = client.lines.map((l, i) => {
     const qty = _chkNum(l.quantity), price = _chkNum(l.unit_price), dto = _chkNum(l.discount);
-    return { ...l, n: i + 1, qty, net: price * (1 - dto / 100), ports: isPortsLine(l) };
+    return { ...l, n: i + 1, qty, net: price * (1 - dto / 100), ports: l._ports === true || isPortsLine(l) };
   });
   const cl = cAll.filter(l => !l.ports && l.qty > 0);
   const al = a3.lines.filter(l => !isPortsLine(l));
   cl.forEach(l => {
     if (/TROX/.test(who) && _chkKey(l.code) === TROX_SUBST.from) { l._origCode = l.code; l.code = TROX_SUBST.to; l.description = TROX_SUBST.desc; l.client_code = ''; }
-    l.keys = _chkClientCodes(l, [client.client_name, a3.client_name]);
+    // Comanda aprovada: el codi editat és el bo, no es torna a resoldre
+    l.keys = client.approved ? new Set([l.code, pettRefOfLine(l)].map(_chkKey).filter(Boolean)) : _chkClientCodes(l, [client.client_name, a3.client_name]);
   });
   const used = new Set();
   const sameCode = (c, a) => [a.code, a.supplier_ref].some(v => v && c.keys.has(_chkKey(v)));
@@ -2337,7 +2379,7 @@ function compareOrders(client, a3) {
     if (c.net > 0) {
       if (!samePrice(c, a) && Math.abs(c.qty * c.net - c.qty * a.unit_price) > 0.0101) errs.push('Preu diferent');
     } else warns.push('El client no indica preu');
-    if (c.byValue) warns.push('Revisar codi: aparellada només per unitats i preu');
+    if (c.byValue) (client.approved && c.code ? errs : warns).push(client.approved && c.code ? 'Codi diferent' : 'Revisar codi: aparellada només per unitats i preu');
     if (c._origCode) warns.push('Substitució Trox aplicada');
     if (al.filter(x => used.has(x)).indexOf(a) !== cl.filter(x => x.match).indexOf(c)) warns.push('Ordre diferent');
     check(errs.length ? 'error' : warns.length ? 'warn' : 'ok', label, cTxt,
@@ -2363,7 +2405,9 @@ function compareOrders(client, a3) {
   if (/JOHNSON CONTROLS|\bJCI\b/.test(who)) expected = 15;
   else if (/TROX/.test(who)) expected = 20;
   else if (/BELLACER/.test(who)) expected = aTot < 400 ? 20 : 0;
-  check(expected === null || Math.abs(ports - expected) < 0.01 ? 'ok' : 'warn', 'Ports', expected === null ? 'Sense regla fixa' : 'Regla: ' + _chkMoney(expected), _chkMoney(ports));
+  // Comanda aprovada: manen els ports de les línies editades
+  if (client.approved) expected = cAll.filter(l => l.ports).reduce((s, l) => s + l.qty * l.net, 0);
+  check(expected === null || Math.abs(ports - expected) < 0.01 ? 'ok' : 'warn', 'Ports', expected === null ? 'Sense regla fixa' : (client.approved ? '' : 'Regla: ') + _chkMoney(expected), _chkMoney(ports));
   return checks;
 }
 
@@ -2381,7 +2425,7 @@ function renderCheck(checks, client, a3) {
     <div style="padding:10px 12px;border-radius:var(--radius);background:var(--${tone}-bg);color:var(--${tone});font-weight:600;margin-bottom:8px;">${title}
       <div style="font-weight:400;font-size:12px;">${esc(client.client_name || '')} · comanda A3 ${esc(a3.a3_order || '—')}</div></div>
     <div class="card" style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-      <tr><th style="padding:6px 8px;">Camp</th><th style="padding:6px 8px;">Client</th><th style="padding:6px 8px;">A3</th></tr>${rows}</table></div>`;
+      <tr><th style="padding:6px 8px;">Camp</th><th style="padding:6px 8px;">${client.approved ? 'Comanda aprovada' : 'Client'}</th><th style="padding:6px 8px;">A3</th></tr>${rows}</table></div>`;
 }
 
 async function runCheck() {
@@ -2390,12 +2434,15 @@ async function runCheck() {
   const run = ++_checkRun;
   const btn = document.getElementById('chk-run'), msg = document.getElementById('chk-msg');
   btn.disabled = true;
-  msg.textContent = 'Llegint els dos PDF...';
+  msg.textContent = 'Comparant...';
   document.getElementById('chk-result').innerHTML = '';
   try {
     const a3Data = await readCheckA3(a3);   // primer l'A3: si no és vàlid, no es gasta IA
-    const b64 = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = ko; r.readAsDataURL(client); });
-    const clientData = await extractCheckClient(b64);
+    let clientData = client.approved;
+    if (!clientData) {
+      const b64 = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = ko; r.readAsDataURL(client); });
+      clientData = await extractCheckClient(b64);
+    }
     if (run !== _checkRun) return;           // s'han canviat els fitxers mentrestant
     renderCheck(compareOrders(clientData, a3Data), clientData, a3Data);
     msg.textContent = '';
