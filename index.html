@@ -364,6 +364,12 @@
       </div>
     </div>
 
+    <div class="card" id="jci-box" style="display:none;">
+      <button class="btn btn-sm" onclick="jciConnect()">Connectar carpeta JCI</button>
+      <button class="btn btn-sm" onclick="jciConnect(true)">Canviar</button>
+      <span class="jci-msg" style="font-size:13px;color:var(--text2);margin-left:8px;"></span>
+    </div>
+
     <div class="dropzone" id="dropzone"
       onclick="onDropzoneClick()"
       ondragover="event.preventDefault();event.stopPropagation();this.classList.add('drag')"
@@ -395,6 +401,12 @@
 
     <div id="pdf-preview-wrap" style="display:none;margin-bottom:1rem;">
       <iframe id="pdf-preview-frame" style="width:100%;height:400px;border:1px solid var(--border);border-radius:var(--radius);"></iframe>
+    </div>
+
+    <div class="card" id="jci-save-card" style="display:none;">
+      Data de comanda <input type="date" id="jci-date">
+      <button class="btn btn-sm" onclick="jciSaveClick()">Desar PDF a la carpeta</button>
+      <div class="jci-msg" style="font-size:13px;margin-top:6px;word-break:break-all;"></div>
     </div>
 
     <div class="card">
@@ -1055,6 +1067,8 @@ function selectScenario(n) {
   document.getElementById('tarifa-box').classList.toggle('visible', n === 4);
   if (n === 4) renderTarifaStatus();
   updateDropzoneText();
+  document.getElementById('jci-box').style.display = n === 5 ? 'block' : 'none';
+  if (n === 5) jciStatus();
   // Netejar Excel carregat si es canvia a escenari sense CC
   if (n >= 4) {
     window._ccWorkbook = null;
@@ -1091,6 +1105,103 @@ function updateValidationCoef() {
 }
 // ── END SC4 COEF CARD ──
 
+// Desa el PDF d'una comanda JCI a <04 Comandes client>\AAAA\AAAAMM\AAAAMMDD nom.pdf
+const JciDesar = (() => {
+  const KEY = 'jciDir';
+  const db = () => new Promise((ok, ko) => {
+    const r = indexedDB.open('lkn-carpetes', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('h');
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  });
+  const store = async (mode, fn) => {
+    const d = await db();
+    return new Promise((ok, ko) => {
+      const t = d.transaction('h', mode), q = fn(t.objectStore('h'));
+      t.oncomplete = () => ok(q.result); t.onerror = () => ko(t.error);
+    });
+  };
+  let dir;
+  const ready = store('readonly', s => s.get(KEY)).then(h => dir = h).catch(() => {});
+
+  // Cridar des d'un clic (Chrome ho exigeix per triar carpeta i donar permís)
+  async function connect(change = false) {
+    if (!dir || change) {
+      dir = await showDirectoryPicker({ id: 'jci', mode: 'readwrite' });
+      await store('readwrite', s => s.put(dir, KEY));
+    }
+    if (await dir.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('Permís denegat');
+    return dir.name;
+  }
+
+  // Accepta AAAA-MM-DD o DD/MM/AAAA
+  function parseDate(v) {
+    const s = String(v || '').trim();
+    let m, y, mo, d;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [, y, mo, d] = m;
+    else if ((m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/))) [, d, mo, y] = m;
+    else throw new Error('Data de comanda no vàlida: ' + s);
+    const t = new Date(+y, mo - 1, +d);
+    if (t.getMonth() !== mo - 1 || t.getDate() !== +d) throw new Error('Data de comanda no vàlida: ' + s);
+    return { y, m: String(mo).padStart(2, '0'), d: String(d).padStart(2, '0') };
+  }
+
+  async function save(file, orderDate) {
+    await ready;
+    const { y, m, d } = parseDate(orderDate);
+    if (!dir || await dir.queryPermission({ mode: 'readwrite' }) !== 'granted')
+      throw new Error('Primer connecta la carpeta JCI');
+    const month = await (await dir.getDirectoryHandle(y, { create: true }))
+      .getDirectoryHandle(y + m, { create: true });
+    const prefix = y + m + d;
+    const name = file.name.startsWith(prefix) ? file.name : `${prefix} ${file.name}`;
+    const path = `${dir.name}\\${y}\\${y + m}\\${name}`;
+    try { await month.getFileHandle(name); return { saved: false, path }; } // mai sobreescriu
+    catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    const w = await (await month.getFileHandle(name, { create: true })).createWritable();
+    await w.write(file); await w.close();
+    return { saved: true, path };
+  }
+  const status = async () => { await ready; return dir ? { name: dir.name, ok: await dir.queryPermission({ mode: 'readwrite' }) === 'granted' } : null; };
+  return { connect, save, parseDate, status };
+})();
+
+// ── DESAT DEL PDF JCI A LA CARPETA DE COMANDES ──
+let jciFile = null;
+const jciSay = t => document.querySelectorAll('.jci-msg').forEach(el => el.textContent = t);
+async function jciStatus() {
+  const st = await JciDesar.status();
+  jciSay(!st ? 'Carpeta no connectada: tria «04 Comandes client»'
+    : st.ok ? 'Carpeta connectada: ' + st.name
+    : 'Cal tornar a donar permís a «' + st.name + '»: clica Connectar');
+}
+async function jciConnect(change) {
+  try { await JciDesar.connect(change); await jciStatus(); }
+  catch (e) { jciSay(e.message); }
+}
+async function jciSave() {
+  if (!jciFile) return;
+  try {
+    const r = await JciDesar.save(jciFile, document.getElementById('jci-date').value);
+    jciSay((r.saved ? '✓ PDF desat: ' : '⚠ Ja existia, no s\'ha sobreescrit: ') + r.path);
+  } catch (e) { jciSay('⚠ PDF NO desat. ' + e.message); }
+}
+// Botó de la validació: connecta si cal i desa
+async function jciSaveClick() {
+  try { await JciDesar.connect(); } catch (e) { jciSay(e.message); return; }
+  await jciSave();
+}
+// Després de llegir el PDF: omple la data i desa automàticament
+function jciAfterExtract() {
+  document.getElementById('jci-save-card').style.display = isJCI() ? 'block' : 'none';
+  if (!isJCI()) return;
+  let iso = '';
+  try { const d = JciDesar.parseDate(orderData.order_date); iso = `${d.y}-${d.m}-${d.d}`; } catch (e) {}
+  document.getElementById('jci-date').value = iso;
+  if (iso) jciSave();
+  else jciSay('⚠ PDF NO desat: no he trobat la data de comanda. Posa-la i clica Desar.');
+}
+// ── FI DESAT JCI ──
+
 // ─── FILE HANDLING ────────────────────────────────────────
 function handleDropMain(e) {
   e.preventDefault();
@@ -1117,6 +1228,7 @@ function handleFile(file) {
   }
   // Recompra: el PDF és de l'A3 i es llegeix localment (sense IA)
   if (isRecompra()) { readA3Pdf(file); return; }
+  jciFile = file;
   startProgress('Llegint el PDF...');
   const reader = new FileReader();
   reader.onload = e => { extractPDF(e.target.result.split(',')[1], file.name); };
@@ -1397,6 +1509,7 @@ Format exacte:
 {
   "client_name": "nom complet del client tal com apareix al document",
   "order_ref": "número o referència de la comanda del client. Busca en aquest ordre: 1) El requadre 'PEDIDO DE COMPRA / PURCHASE ORDER' o 'PO Number' (format JCI/Johnson Controls: inclou el número I el sufix de revisió, p.ex. 'PESA10106436 Rev.0'), 2) Pedido nº, Order, Comanda, CM/XXXXX, etc. Quan aparegui un número de comanda amb 'Rev.' o revisió, inclou'l complet.",
+  "order_date": "data d'emissió de la comanda (no la d'entrega) en format AAAA-MM-DD; les dates numèriques europees són dia/mes/any; '' si no hi és",
   "budget_ref": "número de pressupost LKN si apareix (busca: oferta nº, pressupost, ref LKN, Nº Presupuesto Proveedor)",
   "delivery_address": "adreça d'ENTREGA completa (carrer, número, codi postal i població) si apareix explícitament al document, sense horaris ni telèfons",
   "contact_person": "persona de contacte i telèfon de l'ENTREGA (el del requadre d'adreça d'entrega), no el comprador ni qui crea la comanda; '' si no hi és",
@@ -1441,7 +1554,7 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
         body: JSON.stringify({
           model: 'claude-haiku-4-5-20251001',
           max_tokens: 16384,
-          system: sys,
+          system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }],
           messages: [{ role: 'user', content: [
             { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
             { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
@@ -1501,6 +1614,7 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
       const coefFinal = (coefDom > 0 && coefDom < 1) ? coefDom : 0.89;
       orderData = { ...parsed, scenario, coef: coefFinal, filename };
       populateValidation();
+      jciAfterExtract();
       return;
     } catch(err) {
       lastError = err.message;
@@ -1532,6 +1646,7 @@ function showExtractionError(detail, isOverload) {
 
 // ─── POPULATE VALIDATION ──────────────────────────────────
 function populateValidation() {
+  document.getElementById('jci-save-card').style.display = 'none';
   document.getElementById('v-name').value = orderData.client_name || '';
   // Auto-fill client A3 code from profile
   const profile = getClientProfile(orderData.client_name);
