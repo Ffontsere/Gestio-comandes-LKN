@@ -2527,6 +2527,20 @@ function renderCheck(checks, client, a3) {
       <div style="font-weight:400;font-size:12px;">${esc(client.client_name || '')} · comanda A3 ${esc(a3.a3_order || '—')}</div></div>
     <div class="card" style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
       <tr><th style="padding:6px 8px;">Camp</th><th style="padding:6px 8px;">${client.approved ? 'Comanda aprovada' : 'Client'}</th><th style="padding:6px 8px;">A3</th></tr>${rows}</table></div>`;
+
+  // Amb errors la comanda segueix pendent: es pot acceptar igualment
+  if (errors && getHistory().some(o => o._id === client.histId && o.status === 'pendent')) {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-success';
+    btn.textContent = '✓ Acceptar';
+    btn.style.marginTop = '10px';
+    btn.onclick = () => {
+      setOrderStatus(client.histId, 'validada');
+      btn.disabled = true;
+      btn.textContent = '✓ Acceptada: treta de pendents';
+    };
+    document.getElementById('chk-result').appendChild(btn);
+  }
 }
 
 async function runCheck() {
