@@ -386,6 +386,8 @@
       <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
       <div class="progress-msg" id="progress-msg">Extraient dades del PDF...</div>
     </div>
+
+    <div id="pending-box" style="display:none;margin-top:1.5rem;"></div>
   </div>
 
   <!-- STEP 2: VALIDATE -->
@@ -1029,6 +1031,7 @@ window.onload = async () => {
   selectScenario(4);
   await kvSync.load();
   renderTarifaStatus();
+  renderPending();
 };
 
 // Funcions API key eliminades — la clau ara viu al Worker
@@ -2179,7 +2182,9 @@ function approveOrder() {
     total: fmt(total),
     scenario: scenario,
     filename: orderData.filename || '',
-    lines: lines.map(l => ({ code: l.code||'', desc: (l.description||'').substring(0,60), qty: l.quantity, price: l.unit_price }))
+    lines: lines.map(l => ({ code: l.code||'', desc: (l.description||'').substring(0,60), qty: l.quantity, price: l.unit_price })),
+    // Pendent de validar amb A3 (Recompra ja parteix de l'A3)
+    ...(isRecompra() ? {} : { status: 'pendent', check: approvedOrderData() })
   });
 
   // Recollir canvis manuals ABANS de canviar step (mentre els inputs encara existeixen)
@@ -2277,7 +2282,7 @@ function approvedOrderData() {
 function checkApprovedOrder() {
   openCheck();
   resetCheck();
-  checkFiles.client = { approved: approvedOrderData() };
+  checkFiles.client = { approved: { ...approvedOrderData(), histId: orderData._histId } };
   document.getElementById('chk-name-client').textContent = '✓ Comanda aprovada (' + lines.length + ' línies editades)';
   document.getElementById('chk-msg').textContent = 'Afegeix el PDF de l\'A3.';
 }
@@ -2559,7 +2564,10 @@ async function runCheck() {
       clientData = await extractCheckClient(b64);
     }
     if (run !== _checkRun) return;           // s'han canviat els fitxers mentrestant
-    renderCheck(compareOrders(clientData, a3Data), clientData, a3Data);
+    const checks = compareOrders(clientData, a3Data);
+    renderCheck(checks, clientData, a3Data);
+    // Sense errors, la comanda deixa d'estar pendent
+    if (clientData.histId && !checks.some(c => c.level === 'error')) setOrderStatus(clientData.histId, 'validada');
     msg.textContent = '';
   } catch (err) {
     if (run !== _checkRun) return;
@@ -2573,6 +2581,7 @@ function showStep(id) {
   document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   window.scrollTo(0, 0);
+  if (id === 'step-upload') renderPending();
 }
 
 function togglePdfPreview() {
@@ -2725,6 +2734,51 @@ function addToHistory(order) {
   // Keep max 500 entries
   if (h.length > 500) h.length = 500;
   saveHistory(h);
+}
+
+// ── PENDENTS DE VALIDAR AMB A3 ──
+function setOrderStatus(id, status) {
+  const h = getHistory(), o = h.find(o => o._id === id);
+  if (!o) return;
+  o.status = status;
+  saveHistory(h);
+  renderPending();
+}
+
+function validatePending(id, file) {
+  const o = getHistory().find(o => o._id === id);
+  if (!o || !file) return;
+  if (!/\.pdf$/i.test(file.name)) { alert('Cal el PDF de la comanda d\'A3.'); return; }
+  openCheck();
+  resetCheck();
+  checkFiles.client = { approved: { ...o.check, histId: id } };
+  document.getElementById('chk-name-client').textContent = '✓ ' + o.client + ' · ' + (o.ref || 's/ref') + ' (' + o.check.lines.length + ' línies)';
+  setCheckFile('a3', file);
+  runCheck();
+}
+
+function renderPending() {
+  const box = document.getElementById('pending-box');
+  const list = getHistory().filter(o => o.status === 'pendent' && o.check);
+  box.style.display = list.length ? 'block' : 'none';
+  box.innerHTML = `<div class="step-title" style="margin-bottom:8px;">Pendents de validar A3 (${list.length})</div>` +
+    list.map(o => `<div class="card pend" data-id="${esc(o._id)}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <div style="flex:1;min-width:220px;"><div class="hist-client">${esc(o.client || '—')}</div>
+        <div class="hist-detail">Ref: ${esc(o.ref || '—')} · ${esc(o.date || '')} · ${esc(o.total || '')} € · ${esc(scName(o.scenario))}</div></div>
+      <span style="font-size:12px;color:var(--text2);">Arrossega aquí el PDF d'A3</span>
+      <button class="btn btn-sm pend-pick">Triar PDF</button>
+      <button class="btn btn-sm pend-done">Marcar validada</button>
+      <input type="file" accept=".pdf" hidden>
+    </div>`).join('');
+  box.querySelectorAll('.pend').forEach(el => {
+    const id = el.dataset.id, input = el.querySelector('input');
+    el.ondragover = e => { e.preventDefault(); el.style.borderColor = 'var(--info)'; };
+    el.ondragleave = () => el.style.borderColor = '';
+    el.ondrop = e => { e.preventDefault(); el.style.borderColor = ''; validatePending(id, e.dataTransfer.files[0]); };
+    el.querySelector('.pend-pick').onclick = () => input.click();
+    input.onchange = () => validatePending(id, input.files[0]);
+    el.querySelector('.pend-done').onclick = () => { if (confirm('Treure aquesta comanda de pendents?')) setOrderStatus(id, 'validada'); };
+  });
 }
 
 function showHistoryModal() {
