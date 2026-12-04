@@ -250,29 +250,11 @@
 </div>
 
 <!-- STATS MODAL -->
-<div class="modal-overlay hidden" id="modal-stats">
-  <div class="modal modal-lg" style="max-height:90vh;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
-      <h2>Anàlisi de comandes</h2>
-      <button class="btn btn-sm" onclick="document.getElementById('modal-stats').classList.add('hidden')">Tancar</button>
-    </div>
-    <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
-      <button class="btn btn-sm" id="tab-overview" onclick="showStatsTab('overview')" style="font-weight:600;">Resum</button>
-      <button class="btn btn-sm" id="tab-clients" onclick="showStatsTab('clients')">Per client</button>
-      <button class="btn btn-sm" id="tab-articles" onclick="showStatsTab('articles')">Per article</button>
-      <button class="btn btn-sm" id="tab-monthly" onclick="showStatsTab('monthly')">Mensual</button>
-    </div>
-    <div id="stats-content" style="min-height:300px;"></div>
-  </div>
-</div>
-
 <div class="topbar">
   <div class="topbar-logo">LKN Sistemes <span>— Gestió de Comandes</span></div>
   <div class="topbar-right">
     <div class="api-status" id="check-btn" onclick="openCheck()" title="Comparar la comanda del client amb la de l'A3">✔ Validar</div>
-    <div class="api-status" id="stats-btn" onclick="showStatsModal()" title="Anàlisi i gràfics">📊 Anàlisi</div>
     <div class="api-status" id="map-btn" onclick="showMapModal()" title="Taula de correspondències">🔗 Codis</div>
-    <div class="api-status" id="hist-btn" onclick="showHistoryModal()" title="Historial de comandes">📋 Historial</div>
     <div class="api-status" id="sync-indicator" style="cursor:default;"><span id="sync-status">● Connectat</span></div>
   </div>
 </div>
@@ -571,7 +553,6 @@
 
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -3145,176 +3126,6 @@ saveHistory = function(h) { _origSaveHistory(h); kvSync.push('history'); };
 
 const _origSaveClientProfiles = saveClientProfiles;
 saveClientProfiles = function(p) { _origSaveClientProfiles(p); kvSync.push('clients'); };
-
-// ─── ANALYTICS (Gràfics per client i article) ──────────
-let statsChart1 = null, statsChart2 = null;
-const CHART_COLORS = ['#1a5fa8','#d97520','#1a6e3a','#a02020','#7c3aad','#0d7c8c','#c4a000','#c45d8a','#5a6e3a','#3a5fa0'];
-
-function showStatsModal() {
-  document.getElementById('modal-stats').classList.remove('hidden');
-  showStatsTab('overview');
-}
-
-function showStatsTab(tab) {
-  ['overview','clients','articles','monthly'].forEach(t => {
-    const btn = document.getElementById('tab-' + t);
-    if (btn) btn.style.fontWeight = t === tab ? '600' : '400';
-  });
-  if (statsChart1) { statsChart1.destroy(); statsChart1 = null; }
-  if (statsChart2) { statsChart2.destroy(); statsChart2 = null; }
-
-  const h = getHistory();
-  const container = document.getElementById('stats-content');
-
-  if (h.length === 0) {
-    container.innerHTML = '<div class="hist-empty">Sense dades. Aprova comandes per veure estadístiques.</div>';
-    return;
-  }
-
-  if (tab === 'overview') renderOverview(h, container);
-  else if (tab === 'clients') renderClients(h, container);
-  else if (tab === 'articles') renderArticles(h, container);
-  else if (tab === 'monthly') renderMonthly(h, container);
-}
-
-function renderOverview(h, el) {
-  const totalOrders = h.length;
-  const totalEur = h.reduce((s, o) => s + parseFloat(o.total || 0), 0);
-  const clients = new Set(h.map(o => (o.client||'').toUpperCase())).size;
-  const scDist = {};
-  h.forEach(o => { const s = o.scenario ? normSc(o.scenario) : '?'; scDist[s] = (scDist[s]||0) + 1; });
-
-  const scLabels = Object.keys(scDist).map(k => SC_NAMES[k] || 'Esc. ' + k);
-  const scValues = Object.values(scDist);
-
-  el.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:16px;">
-      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${totalOrders}</div><div style="font-size:12px;color:var(--text2);">Comandes</div></div>
-      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${clients}</div><div style="font-size:12px;color:var(--text2);">Clients</div></div>
-      <div class="card" style="text-align:center;margin:0;"><div style="font-size:24px;font-weight:600;">${totalEur.toLocaleString('ca-ES',{minimumFractionDigits:0,maximumFractionDigits:0})} €</div><div style="font-size:12px;color:var(--text2);">Volum total</div></div>
-    </div>
-    <div style="max-width:320px;margin:0 auto;"><canvas id="chart-sc"></canvas></div>`;
-
-  statsChart1 = new Chart(document.getElementById('chart-sc'), {
-    type: 'doughnut',
-    data: { labels: scLabels, datasets: [{ data: scValues, backgroundColor: CHART_COLORS.slice(0, scLabels.length) }] },
-    options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 12 } } }, title: { display: true, text: 'Distribució per escenari', font: { size: 14, weight: 500 } } } }
-  });
-}
-
-function renderClients(h, el) {
-  const byClient = {};
-  h.forEach(o => {
-    const c = (o.client || 'Desconegut').toUpperCase();
-    if (!byClient[c]) byClient[c] = { count: 0, total: 0 };
-    byClient[c].count++;
-    byClient[c].total += parseFloat(o.total || 0);
-  });
-  const sorted = Object.entries(byClient).sort((a,b) => b[1].total - a[1].total);
-  const top = sorted.slice(0, 15);
-
-  el.innerHTML = `
-    <div style="margin-bottom:12px;"><canvas id="chart-clients"></canvas></div>
-    <div class="card-label" style="margin-top:12px;">Detall per client</div>
-    <div style="max-height:200px;overflow-y:auto;">
-      <table style="width:100%;"><thead><tr><th>Client</th><th style="text-align:right;">Comandes</th><th style="text-align:right;">Total €</th></tr></thead>
-      <tbody>${sorted.map(([c, d]) => `<tr><td style="font-size:12px;">${esc(c)}</td><td style="text-align:right;">${d.count}</td><td style="text-align:right;font-weight:500;">${d.total.toLocaleString('ca-ES',{minimumFractionDigits:2})} €</td></tr>`).join('')}</tbody></table>
-    </div>`;
-
-  statsChart1 = new Chart(document.getElementById('chart-clients'), {
-    type: 'bar',
-    data: {
-      labels: top.map(([c]) => c.length > 20 ? c.substring(0,20) + '…' : c),
-      datasets: [{ label: 'Volum (€)', data: top.map(([,d]) => d.total), backgroundColor: '#1a5fa8' }]
-    },
-    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false }, title: { display: true, text: 'Top clients per volum', font: { size: 14, weight: 500 } } }, scales: { x: { ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
-  });
-}
-
-function renderArticles(h, el) {
-  const byArticle = {};
-  h.forEach(o => {
-    if (!o.lines) return;
-    o.lines.forEach(l => {
-      const code = l.code || '(sense codi)';
-      if (!byArticle[code]) byArticle[code] = { desc: l.desc || '', qty: 0, total: 0 };
-      byArticle[code].qty += l.qty || 0;
-      byArticle[code].total += (l.qty || 0) * (l.price || 0);
-    });
-  });
-  const sorted = Object.entries(byArticle).sort((a,b) => b[1].total - a[1].total);
-  const top = sorted.slice(0, 15);
-
-  if (sorted.length === 0) {
-    el.innerHTML = '<div class="hist-empty">Sense dades d\'articles. Les comandes antigues no inclouen detall de línies. Les properes comandes aprovades ja apareixeran aquí.</div>';
-    return;
-  }
-
-  el.innerHTML = `
-    <div style="margin-bottom:12px;"><canvas id="chart-articles"></canvas></div>
-    <div class="card-label" style="margin-top:12px;">Detall per article</div>
-    <div style="max-height:200px;overflow-y:auto;">
-      <table style="width:100%;"><thead><tr><th>Codi</th><th>Descripció</th><th style="text-align:right;">Ut.</th><th style="text-align:right;">Total €</th></tr></thead>
-      <tbody>${sorted.map(([c, d]) => `<tr><td style="font-size:11px;font-family:monospace;">${esc(c)}</td><td style="font-size:11px;">${esc(d.desc)}</td><td style="text-align:right;">${d.qty}</td><td style="text-align:right;font-weight:500;">${d.total.toLocaleString('ca-ES',{minimumFractionDigits:2})} €</td></tr>`).join('')}</tbody></table>
-    </div>`;
-
-  statsChart1 = new Chart(document.getElementById('chart-articles'), {
-    type: 'bar',
-    data: {
-      labels: top.map(([c]) => c.length > 18 ? c.substring(0,18) + '…' : c),
-      datasets: [{ label: 'Volum (€)', data: top.map(([,d]) => d.total), backgroundColor: '#d97520' }]
-    },
-    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false }, title: { display: true, text: 'Top articles per volum', font: { size: 14, weight: 500 } } }, scales: { x: { ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
-  });
-}
-
-function renderMonthly(h, el) {
-  const byMonth = {};
-  h.forEach(o => {
-    // Parse "dd/mm/yyyy" or "dd/m/yy hh:mm:ss" format
-    const parts = (o.date || '').split(/[\s,/]+/);
-    if (parts.length >= 3) {
-      let m = parseInt(parts[1]);
-      let y = parseInt(parts[2]);
-      if (y < 100) y += 2000;
-      if (m >= 1 && m <= 12 && y >= 2020) {
-        const key = y + '-' + String(m).padStart(2, '0');
-        if (!byMonth[key]) byMonth[key] = { count: 0, total: 0 };
-        byMonth[key].count++;
-        byMonth[key].total += parseFloat(o.total || 0);
-      }
-    }
-  });
-  const sorted = Object.entries(byMonth).sort((a,b) => a[0].localeCompare(b[0]));
-  const monthNames = ['Gen','Feb','Mar','Abr','Mai','Jun','Jul','Ago','Set','Oct','Nov','Des'];
-
-  if (sorted.length === 0) {
-    el.innerHTML = '<div class="hist-empty">Sense dades mensuals suficients.</div>';
-    return;
-  }
-
-  el.innerHTML = '<canvas id="chart-monthly" style="margin-bottom:12px;"></canvas><canvas id="chart-monthly2"></canvas>';
-
-  const labels = sorted.map(([k]) => { const [y,m] = k.split('-'); return monthNames[parseInt(m)-1] + ' ' + y; });
-
-  statsChart1 = new Chart(document.getElementById('chart-monthly'), {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [{ label: 'Comandes', data: sorted.map(([,d]) => d.count), backgroundColor: '#1a6e3a' }]
-    },
-    options: { responsive: true, plugins: { title: { display: true, text: 'Comandes per mes', font: { size: 14, weight: 500 } } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
-  });
-
-  statsChart2 = new Chart(document.getElementById('chart-monthly2'), {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [{ label: 'Volum (€)', data: sorted.map(([,d]) => d.total), borderColor: '#1a5fa8', backgroundColor: 'rgba(26,95,168,0.1)', fill: true, tension: 0.3 }]
-    },
-    options: { responsive: true, plugins: { title: { display: true, text: 'Volum mensual (€)', font: { size: 14, weight: 500 } } }, scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('ca-ES') + ' €' } } } }
-  });
-}
 
 // ─── CHECK FOR DUPLICATE ORDER ──────────────────────────
 function isDuplicateOrder(ref, client) {
