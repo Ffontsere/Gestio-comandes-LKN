@@ -77,7 +77,7 @@ Estan marcades amb `PRESERVED FEATURE — do not remove`. Si un canvi les toca, 
 3. Valida:
    - Sintaxi: extreu el `<script>` principal i passa-hi `node --check`.
    - `grep -c "PRESERVED FEATURE"` no pot baixar respecte d'abans del canvi.
-   - Proves de regressió, si hi ha el harness: `node harness.js index.html fixtures` ha d'acabar amb 0 KO.
+   - Proves de regressió: `node tests/harness.js index.html tests/fixtures` ha d'acabar amb 0 KO (vegeu `tests/README.md`). GitHub Actions les repeteix a cada push. Ganxo local: `git config core.hooksPath .githooks`.
 4. Ensenya el diff i espera el vistiplau abans del commit.
 5. Missatge de commit descriptiu, en català.
 6. Recorda a Francesc que actualitzi la còpia d'`index.html` del projecte de claude.ai.
