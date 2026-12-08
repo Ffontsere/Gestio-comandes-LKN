@@ -72,6 +72,8 @@ Estan marcades amb `PRESERVED FEATURE — do not remove`. Si un canvi les toca, 
 
 ## Com fer un canvi
 
+Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commits a `main` i commits amb secrets, i després de cada edició passen `node --check` a cada `<script>` i comproven que hi ha com a mínim 9 blocs `PRESERVED FEATURE`.
+
 1. Treballa en una branca, mai directament a `main`.
 2. Edita amb canvis concrets i comprova que el text que substitueixes apareix una sola vegada.
 3. Valida:
