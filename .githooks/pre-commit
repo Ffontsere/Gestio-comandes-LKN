@@ -1,0 +1,10 @@
+#!/bin/sh
+# Ganxo abans de cada commit: sintaxi, funcionalitats preservades i proves.
+# Activa'l una vegada amb: git config core.hooksPath .githooks
+set -e
+python3 -c "import re;s=open('index.html',encoding='utf-8').read();open('.git/main.js','w',encoding='utf-8').write(max(re.findall(r'<script>(.*?)</script>',s,re.S),key=len))" 2>/dev/null \
+  || python -c "import re;s=open('index.html',encoding='utf-8').read();open('.git/main.js','w',encoding='utf-8').write(max(re.findall(r'<script>(.*?)</script>',s,re.S),key=len))"
+node --check .git/main.js
+n=$(grep -c "PRESERVED FEATURE" index.html)
+if [ "$n" -lt 9 ]; then echo "Falten blocs PRESERVED FEATURE ($n de 9). Commit aturat."; exit 1; fi
+node tests/harness.js index.html tests/fixtures
