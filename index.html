@@ -255,7 +255,7 @@
   <div class="topbar-right">
     <div class="api-status" id="check-btn" onclick="openCheck()" title="Comparar la comanda del client amb la de l'A3">✔ Validar</div>
     <div class="api-status" id="map-btn" onclick="showMapModal()" title="Taula de correspondències">🔗 Codis</div>
-    <div class="api-status" id="sync-indicator" style="cursor:default;"><span id="sync-status">● Connectat</span></div>
+    <div class="api-status" id="sync-indicator" style="cursor:pointer;" title="Canviar la clau del servidor" onclick="changeKvAuth()"><span id="sync-status">● Connectat</span></div>
   </div>
 </div>
 
@@ -1534,7 +1534,7 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
 
       const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
         body: JSON.stringify({
           model: 'claude-haiku-4-5-20251001',
           max_tokens: 16384,
@@ -1547,6 +1547,12 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
       });
 
       if (!resp.ok) {
+        if (resp.status === 401) {
+          clearKvAuth();
+          stopProgress();
+          alert('Clau del servidor incorrecta. Fes clic a l\'indicador de sincronització (a dalt) i torna-la a entrar.');
+          return;
+        }
         const err = await resp.json();
         if (err.error && err.error.type === 'authentication_error') {
           stopProgress();
@@ -2359,7 +2365,8 @@ async function extractCheckClient(b64) {
   const maxRetries = 5;
   for (let attempt = 1; ; attempt++) {
     try {
-      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH }, body });
+      if (resp.status === 401) { clearKvAuth(); throw new Error('Clau del servidor incorrecta: fes clic a l\'indicador de sincronització i torna-la a entrar.'); }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error?.message || 'HTTP ' + resp.status);
       if (data.stop_reason === 'max_tokens') throw new Error('Resposta de la IA tallada: comanda massa llarga.');
@@ -3067,13 +3074,24 @@ function getLineBuyPrice(l) {
 // KV SYNC — Sincronització amb Cloudflare KV
 // ═══════════════════════════════════════════════════════════
 const KV_URL = 'https://lkn-proxy.ffontsere.workers.dev/kv';
-// ⚠ SEGURETAT: aquest token és VISIBLE per a qualsevol que obri el codi font
-// de la pàgina. Considera'l públic. La protecció real de les dades (historial,
-// perfils, correspondències) ha de fer-se al Worker de Cloudflare:
-//   - restringir l'origen (CORS estricte / Cloudflare Access), o
-//   - validar sessions d'usuari, i limitar peticions (rate limit).
-// El mateix aplica a l'endpoint /api (consum de l'API de Claude).
-const KV_AUTH = 'lkn2026segur'; // <-- POSA AQUÍ el teu AUTH_TOKEN (el mateix que al Worker)
+// La clau del servidor (AUTH_TOKEN del Worker) NO va al codi, que és públic.
+// Es demana el primer cop i es desa només en aquest navegador (localStorage).
+const KV_AUTH_LS = 'lkn_kv_auth';
+let KV_AUTH = localStorage.getItem(KV_AUTH_LS) || '';
+function ensureKvAuth() {
+  if (KV_AUTH) return true;
+  const t = (prompt('Clau del servidor (AUTH_TOKEN del Worker lkn-proxy).\nNomés es desa en aquest navegador.') || '').trim();
+  if (!t) return false;
+  KV_AUTH = t; localStorage.setItem(KV_AUTH_LS, t);
+  return true;
+}
+function clearKvAuth() { KV_AUTH = ''; localStorage.removeItem(KV_AUTH_LS); }
+function changeKvAuth() {
+  const t = (prompt('Nova clau del servidor (AUTH_TOKEN del Worker lkn-proxy):', '') || '').trim();
+  if (!t) return;
+  KV_AUTH = t; localStorage.setItem(KV_AUTH_LS, t);
+  kvSync.load();
+}
 
 const kvSync = {
   // Carregar totes les dades des de KV al iniciar
@@ -3081,11 +3099,18 @@ const kvSync = {
     const indicator = document.getElementById('sync-status');
     const indicatorEl = document.getElementById('sync-indicator');
     try {
+      if (!ensureKvAuth()) {
+        if (indicator) indicator.textContent = '● Sense clau (clic per entrar-la)';
+        if (indicatorEl) indicatorEl.className = 'api-status';
+        return;
+      }
       if (indicator) indicator.textContent = 'Sincronitzant...';
+      let unauthorized = false;
       const keys = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS };
       for (const [kvKey, lsKey] of Object.entries(keys)) {
         try {
           const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
+          if (resp.status === 401) { unauthorized = true; break; }
           if (resp.ok) {
             const data = await resp.json();
             if (data.value !== null) {
@@ -3105,6 +3130,12 @@ const kvSync = {
           }
         } catch (e) { console.warn('KV sync ' + kvKey + ':', e); }
       }
+      if (unauthorized) {
+        clearKvAuth();
+        if (indicator) indicator.textContent = '● Clau incorrecta (clic per canviar-la)';
+        if (indicatorEl) indicatorEl.className = 'api-status';
+        return;
+      }
       if (indicator) indicator.textContent = '● Sincronitzat';
       if (indicatorEl) { indicatorEl.className = 'api-status ok'; }
       setTimeout(() => { if (indicator) indicator.textContent = '● Connectat'; }, 2000);
@@ -3120,7 +3151,7 @@ const kvSync = {
     const lsKey = keyMap[kvKey];
     if (!lsKey) return;
     const data = localStorage.getItem(lsKey);
-    if (!data) return;
+    if (!data || !KV_AUTH) return;
     try {
       await fetch(`${KV_URL}/${kvKey}`, {
         method: 'PUT',
