@@ -1,0 +1,41 @@
+{
+  "name": "Exemple sintètic Bellacer (preus de la llista integrada)",
+  "scenario": 7,
+  "orderData": {
+    "client_name": "CLIENT PROVA",
+    "order_ref": "EXEMPLE-1",
+    "lines": [
+      {
+        "code": "3701592110C",
+        "client_code": "",
+        "description": "92VL1 1/2\" F - 150 l/h - 0,66 GPM",
+        "quantity": 3,
+        "unit_price": 0,
+        "discount": 0
+      },
+      {
+        "code": "3701592100C",
+        "client_code": "",
+        "description": "92L1 1/2\" F  - 450 l/h - 1,98 GPM",
+        "quantity": 2,
+        "unit_price": 0,
+        "discount": 0
+      },
+      {
+        "code": "3701592180C",
+        "client_code": "",
+        "description": "92H1 1/2\" F x 850 l/h - 3,74 GPM",
+        "quantity": 5,
+        "unit_price": 0,
+        "discount": 0
+      }
+    ]
+  },
+  "expect": {
+    "venda": 361.1,
+    "compra": 310.09,
+    "ports": 20,
+    "lines": 4,
+    "no_unknown_buy": true
+  }
+}

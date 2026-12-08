@@ -1,0 +1,25 @@
+name: Proves
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  proves:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Sintaxi del script principal
+        run: |
+          python3 -c "import re;s=open('index.html',encoding='utf-8').read();open('/tmp/main.js','w').write(max(re.findall(r'<script>(.*?)</script>',s,re.S),key=len))"
+          node --check /tmp/main.js
+      - name: Funcionalitats preservades
+        run: |
+          n=$(grep -c "PRESERVED FEATURE" index.html)
+          echo "PRESERVED FEATURE: $n"
+          test "$n" -ge 9
+      - name: Proves de regressió
+        run: node tests/harness.js index.html tests/fixtures
