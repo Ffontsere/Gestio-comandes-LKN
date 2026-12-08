@@ -2930,6 +2930,12 @@ function lineSupplier(l) {
 
 // Genera un Excel de compra per proveïdor (mai inclou ports).
 function exportA3Compra() {
+  // Bellacer/Trox: els articles sense preu de compra a la llista surten a 0, amb avís
+  if (isFixedList()) {
+    const noBuy = lines.filter(l => !isPortsLine(l) && buyInfo(l).unit == null);
+    if (noBuy.length && !confirm('⚠ Aquests articles no tenen preu de compra a la llista de ' + fixedCfg().name + ' i sortiran a 0 a l\'Excel de compra:\n\n' +
+      noBuy.map(l => '- ' + (l.code || l.client_code || l.description || '(sense codi)')).join('\n') + '\n\nVols exportar igualment?')) return;
+  }
   const groups = [];
   lines.filter(l => !isPortsLine(l)).forEach(l => {
     const s = lineSupplier(l);
@@ -2968,8 +2974,8 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
 
   compraLines.forEach(l => {
     if (isJCI5) {
-      const dto = getJCIDiscount(l.code, l.description);
-      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, l.unit_price||0, dto/100, null]);
+      // Preu = preu de venda de la línia; el descompte surt de buyInfo()
+      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, l.unit_price||0, buyInfo(l).dto/100, null]);
     } else {
       aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, getLineBuyPrice(l), null]);
     }
@@ -2986,8 +2992,7 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
   for (let i = 0; i < compraLines.length; i++) {
     const r = firstData + i, l = compraLines[i];
     if (isJCI5) {
-      const dto = getJCIDiscount(l.code, l.description);
-      const v = (l.quantity||0) * (l.unit_price||0) * (1 - dto/100);
+      const v = (l.quantity||0) * buyInfo(l).unit;
       ws['G' + r] = { t: 'n', f: `D${r}*E${r}*(1-F${r})`, v: v, z: _XLS_CURRENCY_FMT };
       if (ws['F' + r]) ws['F' + r].z = '0%';
       if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
@@ -3004,10 +3009,7 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
     const totalCol = isJCI5 ? 'G' : 'F';
     let tot;
     if (isJCI5) {
-      tot = compraLines.reduce((s,l) => {
-        const dto = getJCIDiscount(l.code, l.description);
-        return s + (l.quantity||0)*(l.unit_price||0)*(1-dto/100);
-      }, 0);
+      tot = compraLines.reduce((s,l) => s + (l.quantity||0)*buyInfo(l).unit, 0);
     } else {
       tot = compraLines.reduce((s,l) => s + (l.quantity||0)*getLineBuyPrice(l), 0);
     }
@@ -3067,7 +3069,7 @@ function getSupplierCode() {
 function getLineBuyPrice(l) {
   const b = buyInfo(l);
   if (b.unit != null) return b.unit;
-  return isCC() ? 0 : l.unit_price;
+  return (isCC() || isFixedList()) ? 0 : l.unit_price; // mai el preu de venda com a compra en aquests modes
 }
 
 // ═══════════════════════════════════════════════════════════
