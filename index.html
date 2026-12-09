@@ -2761,7 +2761,8 @@ function validatePending(id, file) {
 
 function renderPending() {
   const box = document.getElementById('pending-box');
-  const list = getHistory().filter(o => o.status === 'pendent' && o.check);
+  // Ordre: de més antiga a més recent (l'historial es guarda amb la més nova primer)
+  const list = getHistory().filter(o => o.status === 'pendent' && o.check).reverse();
   box.style.display = list.length ? 'block' : 'none';
   box.innerHTML = `<div class="step-title" style="margin-bottom:8px;">Pendents de validar A3 (${list.length})</div>` +
     list.map(o => `<div class="card pend" data-id="${esc(o._id)}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
