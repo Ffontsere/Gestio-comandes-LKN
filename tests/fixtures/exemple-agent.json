@@ -1,0 +1,22 @@
+{
+  "name": "Exemple sintètic Agent comercial (PVP − dto, coef 0,85, ports 20 € per sota de 500 €)",
+  "scenario": 4,
+  "coef": 0.85,
+  "orderData": {
+    "client_name": "CLIENT PROVA",
+    "order_ref": "EXEMPLE-AG-1",
+    "lines": [
+      { "code": "PROVA-AG-01", "client_code": "", "description": "ARTICLE DE PROVA A", "quantity": 3, "unit_price": 40, "discount": 30 },
+      { "code": "PROVA-AG-02", "client_code": "", "description": "ARTICLE DE PROVA B", "quantity": 5, "unit_price": 12.4, "discount": 0 },
+      { "code": "PROVA-AG-03", "client_code": "", "description": "ARTICLE DE PROVA C", "quantity": 2, "unit_price": 55.9, "discount": 35 }
+    ]
+  },
+  "expect": {
+    "venda": 238.67,
+    "compra": 185.87,
+    "ports": 20,
+    "lines": 4,
+    "no_unknown_buy": true,
+    "codes": ["PROVA-AG-01", "PROVA-AG-02", "PROVA-AG-03", "PF-325264"]
+  }
+}
