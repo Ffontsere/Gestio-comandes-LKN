@@ -1,0 +1,21 @@
+{
+  "name": "Exemple sintètic Trox (preus de la llista integrada, substitució de l'actuador, ports 20 €)",
+  "scenario": 8,
+  "orderData": {
+    "client_name": "CLIENT PROVA",
+    "order_ref": "EXEMPLE-TROX-1",
+    "lines": [
+      { "code": "6201510762C", "client_code": "", "description": "XT702G 1/2\" X 450L/H KIT PCS", "quantity": 4, "unit_price": 0, "discount": 0 },
+      { "code": "6402512000C", "client_code": "", "description": "662 1\" x DN20 Kv 4,2 VALVOLA 2 VIE", "quantity": 4, "unit_price": 0, "discount": 0 },
+      { "code": "6032050216", "client_code": "", "description": "ACTUADOR A542O2S", "quantity": 4, "unit_price": 0, "discount": 0 }
+    ]
+  },
+  "expect": {
+    "venda": 596.52,
+    "compra": 524.08,
+    "ports": 20,
+    "lines": 4,
+    "no_unknown_buy": true,
+    "codes": ["PF-325225", "PF-325217", "PF-325213", "PF-325264"]
+  }
+}

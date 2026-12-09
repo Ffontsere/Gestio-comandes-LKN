@@ -1,0 +1,21 @@
+{
+  "name": "Exemple sintètic JCI (descompte de gamma Pettinaroli 5 % i 6 %, ports 15 €)",
+  "scenario": 5,
+  "orderData": {
+    "client_name": "CLIENT PROVA",
+    "order_ref": "EXEMPLE-JCI-1",
+    "lines": [
+      { "code": "PROVA-JCI-01", "client_code": "", "description": "VALVULA PROVA 51L 1/2\"", "quantity": 4, "unit_price": 12.5, "discount": 0 },
+      { "code": "PROVA-JCI-02", "client_code": "", "description": "VALVULA PROVA BF4SE DN20", "quantity": 2, "unit_price": 80, "discount": 0 },
+      { "code": "PROVA-JCI-03", "client_code": "", "description": "ACCESSORI PROVA GENERIC", "quantity": 10, "unit_price": 3.15, "discount": 0 }
+    ]
+  },
+  "expect": {
+    "venda": 256.5,
+    "compra": 229.4,
+    "ports": 15,
+    "lines": 4,
+    "no_unknown_buy": true,
+    "codes": ["PROVA-JCI-01", "PROVA-JCI-02", "PROVA-JCI-03", "PF-325264"]
+  }
+}
