@@ -1,0 +1,24 @@
+{
+  "name": "Exemple sintètic Recompra (comanda d'A3 exacta, coef 0,90, sense ports automàtics)",
+  "scenario": 6,
+  "coef": 0.9,
+  "orderData": {
+    "client_name": "CLIENT PROVA",
+    "client_code": "000000",
+    "order_ref": "EXEMPLE-REC-1",
+    "_exact": true,
+    "lines": [
+      { "code": "PF-PROVA01", "description": "ARTICLE DE PROVA D", "quantity": 1000, "unit_price": 0.12, "discount": 0 },
+      { "code": "PF-PROVA02", "description": "ARTICLE DE PROVA E", "quantity": 6, "unit_price": 18.75, "discount": 0 },
+      { "code": "PF-PROVA03", "description": "ARTICLE DE PROVA F", "quantity": 2, "unit_price": 245.3, "discount": 0 }
+    ]
+  },
+  "expect": {
+    "venda": 723.1,
+    "compra": 650.79,
+    "ports": 0,
+    "lines": 3,
+    "no_unknown_buy": true,
+    "codes": ["PF-PROVA01", "PF-PROVA02", "PF-PROVA03"]
+  }
+}
