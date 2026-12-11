@@ -1,0 +1,93 @@
+{
+ "format": "lkn-gestio-comandes-dades",
+ "versio": 1,
+ "_nota": "Dades FICTÍCIES per a les proves (preus inventats). Les reals no van mai al repositori.",
+ "pettdb": [
+  {
+   "lkn": "PF-325213",
+   "desc": "ACTUADOR ELEC-TERM M.V542O2Q NC 230V ON-OFF PWM - 4 mm c/adapt. V80",
+   "ref": "V542O2Q001C"
+  },
+  {
+   "lkn": "PF-325217",
+   "desc": "VALVULA CONTROL 2V 1\" - DN20 M.662",
+   "ref": "6402512000C"
+  },
+  {
+   "lkn": "PF-325225",
+   "desc": "KIT HIDRAULICO PCS M.XT702G 1/2´ 450L/H CON AISLANTE",
+   "ref": "6201510762C"
+  }
+ ],
+ "bellacer": {
+  "meta": {
+   "valid": "31/12/2099",
+   "source": "Dades de prova fictícies"
+  },
+  "items": {
+   "PROVA00001C": {
+    "d": "ARTICLE DE PROVA 1",
+    "pv": 12.5,
+    "pc": 10.0
+   },
+   "3701592100C": {
+    "d": "ARTICLE DE PROVA 2",
+    "pv": 24.5,
+    "pc": 20.2
+   },
+   "3701592110C": {
+    "d": "ARTICLE DE PROVA 3",
+    "pv": 31.75,
+    "pc": 26.3
+   },
+   "3701592180C": {
+    "d": "ARTICLE DE PROVA 4",
+    "pv": 39.0,
+    "pc": 32.4
+   },
+   "6201510762C": {
+    "d": "ARTICLE DE PROVA 5",
+    "pv": 46.25,
+    "pc": 38.5
+   },
+   "6402512000C": {
+    "d": "ARTICLE DE PROVA 6",
+    "pv": 53.5,
+    "pc": 44.6
+   }
+  }
+ },
+ "trox": {
+  "meta": {
+   "valid": "31/12/2099",
+   "source": "Dades de prova fictícies"
+  },
+  "items": {
+   "PROVA00001C": {
+    "d": "ARTICLE DE PROVA 1",
+    "pv": 12.5,
+    "pc": 10.0
+   },
+   "3701592100C": {
+    "d": "ARTICLE DE PROVA 2",
+    "pv": 24.5,
+    "pc": 20.2
+   },
+   "6201510762C": {
+    "d": "ARTICLE DE PROVA 3",
+    "pv": 31.75,
+    "pc": 26.3
+   },
+   "6402512000C": {
+    "d": "ARTICLE DE PROVA 4",
+    "pv": 39.0,
+    "pc": 32.4
+   },
+   "V542O2Q001C": {
+    "d": "ARTICLE DE PROVA 5",
+    "pv": 46.25,
+    "pc": 38.5
+   }
+  }
+ }
+}

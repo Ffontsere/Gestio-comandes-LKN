@@ -55,6 +55,17 @@ const sandbox = {
   setTimeout: (f) => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
 };
 sandbox.window = sandbox;
+
+// Catàleg de codis i llistes Bellacer/Trox: ja no són dins index.html (el repo és públic).
+// Per defecte, dades de prova fictícies; amb LKN_DADES=<fitxer .json privat> es fan servir les reals.
+const dadesPath = process.env.LKN_DADES || path.join(__dirname, 'dades-prova.json');
+const DADES = JSON.parse(fs.readFileSync(dadesPath, 'utf8'));
+function seed() {
+  ls.lkn_pett_db = JSON.stringify(DADES.pettdb || []);
+  if (DADES.bellacer) ls.lkn_bellacer_list = JSON.stringify(DADES.bellacer);
+  if (DADES.trox) ls.lkn_trox_list = JSON.stringify(DADES.trox);
+}
+seed();
 sandbox.scrollTo = () => {}; sandbox.addEventListener = () => {}; sandbox.location = { href: '', reload() {} };
 
 const expose = `
@@ -81,6 +92,7 @@ function check(name, cond, extra) {
 }
 function runOrder({ scenario, coef, orderData }) {
   for (const k in ls) delete ls[k];
+  seed();
   api.scenario = scenario;
   api.orderData = JSON.parse(JSON.stringify(orderData));
   if (coef != null) api.orderData.coef = coef;
@@ -122,9 +134,11 @@ check('Agent comercial PVP − dto → net = PVP × (1 − dto)', o.L[0].unit_pr
 o = runOrder({ scenario: 4, coef: 0.89, orderData: { client_name: 'T', lines: [{ code: 'A', description: 'A', quantity: '10,000', unit_price: 5, discount: 0 }] } });
 check('Coma de milers: "10,000" → 10 unitats', o.L[0].quantity === 10, o.L[0].quantity);
 
+check('Cap catàleg ni llista de preus dins index.html', !/const PETT_DB\s*=\s*\[/.test(code) && !/"pc"\s*:\s*\d/.test(code) && !/_DEFAULT\s*=\s*\{"meta"/.test(code));
 const fc = api.consts.FIXED_CLIENTS || {};
-const bel = fc[7] && fc[7].def(), tro = fc[8] && fc[8].def();
-if (bel) {
+check('Sense dades carregades, Bellacer i Trox no tenen articles', fc[7] && !Object.keys(fc[7].def().items).length && fc[8] && !Object.keys(fc[8].def().items).length);
+const bel = F.getFixedList(7), tro = F.getFixedList(8);
+if (bel && Object.keys(bel.items).length) {
   const [c, it] = Object.entries(bel.items)[0];
   o = runOrder({ scenario: 7, orderData: tiny(c, 0, 1) });
   check('Bellacer: preu venda/compra de la llista', o.L[0].unit_price === it.pv && F.getBuyPriceNum(o.L[0]) === it.pc);
@@ -135,7 +149,7 @@ if (bel) {
   o = runOrder({ scenario: 7, orderData: tiny('NOEXISTEIX99', 10) });
   check('Bellacer: article fora de llista → preu 0', o.L[0].unit_price === 0);
 }
-if (tro) {
+if (tro && Object.keys(tro.items).length) {
   const [c, it] = Object.entries(tro.items)[0];
   o = runOrder({ scenario: 8, orderData: tiny(c, 0, 50) });
   check('Trox: sempre ports 20 € (fins i tot comandes grans)', o.ports.length === 1 && o.portsAmount === 20);

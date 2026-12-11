@@ -312,7 +312,6 @@
       <div id="bellacer-status" style="font-size:12px;color:var(--text2);"></div>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="document.getElementById('bellacer-file-input').click()">Carregar llista nova (.xlsx)</button>
-        <button class="btn btn-sm" id="bellacer-reset-btn" onclick="resetFixedList(7)" style="display:none;">Tornar a la llista integrada</button>
       </div>
       <input type="file" id="bellacer-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadFixedList(7, this.files[0]);this.value=''">
     </div>
@@ -322,9 +321,17 @@
       <div id="trox-status" style="font-size:12px;color:var(--text2);"></div>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="document.getElementById('trox-file-input').click()">Carregar llista nova (.xlsx)</button>
-        <button class="btn btn-sm" id="trox-reset-btn" onclick="resetFixedList(8)" style="display:none;">Tornar a la llista integrada</button>
       </div>
       <input type="file" id="trox-file-input" accept=".xlsx,.xls" style="display:none" onchange="loadFixedList(8, this.files[0]);this.value=''">
+    </div>
+
+    <div class="coef-box visible" id="dades-box">
+      <div class="card-label">Catàleg de codis i llistes de preus <span style="font-weight:400;color:var(--text3);">(es desen al servidor, no al codi públic)</span></div>
+      <div id="dades-status" style="font-size:12px;color:var(--text2);"></div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="document.getElementById('dades-file-input').click()">Importar dades (.json)</button>
+      </div>
+      <input type="file" id="dades-file-input" accept=".json,application/json" style="display:none" onchange="importDadesLKN(this.files[0]);this.value=''">
     </div>
 
     <div class="coef-box" id="tarifa-box">
@@ -558,25 +565,33 @@
 <script>
 
 // ─── PETTINAROLI DB ──────────────────────────────────────
-const PETT_DB = []; // dades fora del repo
+// Catàleg de codis LKN ↔ Pettinaroli. NO va al codi (el repositori és públic):
+// es desa al KV (clau 'pettdb') i al navegador. El primer cop es carrega amb
+// «Importar dades (.json)» a la pantalla inicial.
+const PETT_DB_LS = 'lkn_pett_db';
+function loadPettDB() {
+  try { const a = JSON.parse(localStorage.getItem(PETT_DB_LS) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+let PETT_DB = loadPettDB();
 
 
-const BELLACER_DEFAULT = null; // dades fora del repo
+// Les llistes de preus de Bellacer i Trox tampoc van al codi: KV (claus 'bellacer' i 'trox') + navegador.
+const EMPTY_FIXED_LIST = () => ({ meta: { valid: '', source: '' }, items: {} });
 // Llista de preus Trox: oferta oficial Pettinaroli 03J07082026 (07.08.2026), només els articles del PDF.
 // pv = PRECIO NETO DESDE PLATAFORMA LKN BARCELONA, pc = PRECIO DIRECTO PETTINAROLI ITALIA.
 const TROX_SUBST = { from: '6032050216', to: 'V542O2Q001C', desc: 'V542O2Q C4MM-230V-2FILI ATT.PETTINAROLI-NC-2W-VA80-L1M' };
-const TROX_DEFAULT = null; // dades fora del repo
+
 
 // ─── CLIENTS AMB LLISTA DE PREUS FIXOS (Bellacer, Trox) ──────────────
 // Aquests clients sempre treballen amb els articles i preus de la seva llista.
 // Clau = REF.FABRICANT (codi Pettinaroli). pv = preu venda, pc = preu compra
 // (PRECIO DIRECTO PETTINAROLI ITALIA). Es pot substituir per una llista nova des
-// de la pantalla inicial (es desa al navegador); la integrada és el valor per defecte.
+// de la pantalla inicial (es desa al navegador i al KV). Sense llista, cap article té preu.
 //   Bellacer (mode 7): venda = PRECIO NETO COMPRA BELLACER DESDE PLATAFORMA LKN BARCELONA
 //   Trox (mode 8):     venda = PRECIO NETO DESDE PLATAFORMA LKN BARCELONA
 const FIXED_CLIENTS = {
-  7: { name: 'Bellacer', key: 'lkn_bellacer_list', prefix: 'bellacer', def: () => BELLACER_DEFAULT },
-  8: { name: 'Trox',     key: 'lkn_trox_list',     prefix: 'trox',     def: () => TROX_DEFAULT }
+  7: { name: 'Bellacer', key: 'lkn_bellacer_list', prefix: 'bellacer', def: EMPTY_FIXED_LIST },
+  8: { name: 'Trox',     key: 'lkn_trox_list',     prefix: 'trox',     def: EMPTY_FIXED_LIST }
 };
 function fixedCfg(n) { return FIXED_CLIENTS[n == null ? scenario : n]; }
 function getFixedList(n) {
@@ -644,7 +659,7 @@ function renderFixedStatus(n) {
   const l = getFixedList(n);
   const cnt = Object.keys(l.items).length;
   const exp = fixedListExpired(n);
-  el.innerHTML = `${l.custom ? 'Llista carregada' : 'Llista integrada'}: <b>${cnt} articles</b>` +
+  el.innerHTML = (cnt ? `Llista carregada: <b>${cnt} articles</b>` : '<span style="color:var(--danger);font-weight:600;">⚠ Sense llista: carrega l’Excel o importa les dades (.json)</span>') +
     (l.meta.valid ? ` · preus vàlids fins al ${esc(l.meta.valid)}` : '') +
     (exp ? ' <span style="color:var(--danger);font-weight:600;">⚠ CADUCADA — carrega la llista nova</span>' : '');
   const rb = document.getElementById(cfg.prefix + '-reset-btn'); if (rb) rb.style.display = l.custom ? '' : 'none';
@@ -660,13 +675,50 @@ function loadFixedList(n, file) {
       if (!cnt) throw new Error('No s\'ha trobat cap article amb preu');
       r.meta.source = file.name;
       localStorage.setItem(cfg.key, JSON.stringify({ meta: r.meta, items: r.items }));
+      kvSync.push(cfg.prefix);
       renderFixedStatus(n);
       alert(`Llista de ${cfg.name} carregada: ${cnt} articles` + (r.skipped ? ` (${r.skipped} files saltades per codi o preu no vàlid)` : ''));
     } catch (err) { alert('Error llegint la llista: ' + err.message); }
   };
   reader.readAsArrayBuffer(file);
 }
-function resetFixedList(n) { localStorage.removeItem(fixedCfg(n).key); renderFixedStatus(n); }
+// Importa el fitxer .json amb el catàleg de codis i les llistes de Bellacer i Trox
+// (fitxer privat de LKN, mai al repositori). Ho desa al navegador i al KV.
+function importDadesLKN(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async e => {
+    try {
+      const d = JSON.parse(e.target.result);
+      if (!d || d.format !== 'lkn-gestio-comandes-dades') throw new Error('No és un fitxer de dades de Gestió de comandes');
+      const fet = [];
+      const ja = (nom, n, actual, nou) => !n || confirm(`Ja hi ha ${nom} en aquest navegador (${actual}). Substituir-ho per les dades del fitxer (${nou})?`);
+      if (Array.isArray(d.pettdb) && d.pettdb.length && ja('un catàleg de codis', PETT_DB.length, PETT_DB.length + ' codis', d.pettdb.length + ' codis')) {
+        localStorage.setItem(PETT_DB_LS, JSON.stringify(d.pettdb)); PETT_DB = loadPettDB(); fet.push(PETT_DB.length + ' codis'); await kvSync.push('pettdb');
+      }
+      for (const [n, k] of [[7, 'bellacer'], [8, 'trox']]) {
+        const l = d[k];
+        const cur = getFixedList(n), nCur = Object.keys(cur.items).length;
+        if (l && l.items && Object.keys(l.items).length && ja('una llista de ' + FIXED_CLIENTS[n].name, nCur, nCur + ' articles' + (cur.meta.valid ? ', vàlida fins al ' + cur.meta.valid : ''),
+            Object.keys(l.items).length + ' articles' + (l.meta && l.meta.valid ? ', vàlida fins al ' + l.meta.valid : ''))) {
+          localStorage.setItem(FIXED_CLIENTS[n].key, JSON.stringify({ meta: l.meta || { valid: '', source: '' }, items: l.items }));
+          fet.push(FIXED_CLIENTS[n].name + ': ' + Object.keys(l.items).length + ' articles'); await kvSync.push(k);
+        }
+      }
+      if (!fet.length) { alert('No s\'ha importat res.'); return; }
+      renderDadesStatus(); if (FIXED_CLIENTS[scenario]) renderFixedStatus(scenario);
+      alert('Dades importades: ' + fet.join(' · ') + (KV_AUTH ? '' : '\n(Sense clau del servidor: només s\'han desat en aquest navegador)'));
+    } catch (err) { alert('Error important les dades: ' + err.message); }
+  };
+  reader.readAsText(file);
+}
+function renderDadesStatus() {
+  const el = document.getElementById('dades-status'); if (!el) return;
+  const nb = Object.keys(getFixedList(7).items).length, nt = Object.keys(getFixedList(8).items).length;
+  el.innerHTML = PETT_DB.length || nb || nt
+    ? `Codis: <b>${PETT_DB.length}</b> · Bellacer: <b>${nb}</b> articles · Trox: <b>${nt}</b> articles`
+    : '<span style="color:var(--danger);font-weight:600;">⚠ No hi ha catàleg ni llistes: importa el fitxer de dades (.json)</span>';
+}
 
 // ─── TARIFA PVP PETTINAROLI + REVISIÓ DE PVP ─────────────
 // Per a clients que envien la comanda amb PVP de tarifa i un descompte.
@@ -1010,6 +1062,7 @@ function addPortsLine() {
 // ─── INIT ─────────────────────────────────────────────────
 window.onload = async () => {
   selectScenario(4);
+  renderDadesStatus();
   await kvSync.load();
   renderTarifaStatus();
   renderPending();
@@ -3096,6 +3149,9 @@ function changeKvAuth() {
   kvSync.load();
 }
 
+// Claus del KV → claus del navegador. pettdb, bellacer i trox: dades que abans eren dins el codi.
+const KV_KEYS = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS,
+  pettdb: PETT_DB_LS, bellacer: 'lkn_bellacer_list', trox: 'lkn_trox_list' };
 const kvSync = {
   // Carregar totes les dades des de KV al iniciar
   async load() {
@@ -3109,7 +3165,7 @@ const kvSync = {
       }
       if (indicator) indicator.textContent = 'Sincronitzant...';
       let unauthorized = false;
-      const keys = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS };
+      const keys = KV_KEYS;
       for (const [kvKey, lsKey] of Object.entries(keys)) {
         try {
           const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
@@ -3139,6 +3195,8 @@ const kvSync = {
         if (indicatorEl) indicatorEl.className = 'api-status';
         return;
       }
+      PETT_DB = loadPettDB(); renderDadesStatus();
+      if (FIXED_CLIENTS[scenario]) renderFixedStatus(scenario);
       if (indicator) indicator.textContent = '● Sincronitzat';
       if (indicatorEl) { indicatorEl.className = 'api-status ok'; }
       setTimeout(() => { if (indicator) indicator.textContent = '● Connectat'; }, 2000);
@@ -3150,7 +3208,7 @@ const kvSync = {
 
   // Pujar una clau específica a KV (cridar després de cada escriptura)
   async push(kvKey) {
-    const keyMap = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS };
+    const keyMap = KV_KEYS;
     const lsKey = keyMap[kvKey];
     if (!lsKey) return;
     const data = localStorage.getItem(lsKey);
