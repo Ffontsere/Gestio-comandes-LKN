@@ -1,5 +1,5 @@
 {
-  "name": "Exemple sintètic Trox (preus de la llista integrada, substitució de l'actuador, ports 20 €)",
+  "name": "Exemple sintètic Trox (preus fictícies de tests/dades-prova.json, substitució de l'actuador, ports 20 €)",
   "scenario": 8,
   "orderData": {
     "client_name": "CLIENT PROVA",
@@ -11,8 +11,8 @@
     ]
   },
   "expect": {
-    "venda": 596.52,
-    "compra": 524.08,
+    "venda": 488,
+    "compra": 388.8,
     "ports": 20,
     "lines": 4,
     "no_unknown_buy": true,

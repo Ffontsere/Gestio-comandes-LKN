@@ -1,5 +1,5 @@
 {
-  "name": "Exemple sintètic Bellacer (preus de la llista integrada)",
+  "name": "Exemple sintètic Bellacer (preus fictícies de tests/dades-prova.json)",
   "scenario": 7,
   "orderData": {
     "client_name": "CLIENT PROVA",
@@ -32,8 +32,8 @@
     ]
   },
   "expect": {
-    "venda": 361.1,
-    "compra": 310.09,
+    "venda": 359.25,
+    "compra": 281.3,
     "ports": 20,
     "lines": 4,
     "no_unknown_buy": true

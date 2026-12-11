@@ -30,6 +30,7 @@ Eina d'un sol fitxer (`index.html`) que extreu comandes de client en PDF amb IA,
 - Els valors 2 i 3 són antics: `normSc()` els converteix en 1.
 - `isFixedList()` = Bellacer o Trox. `usesCoef()` = Agent o Recompra.
 - Clients de preus fixos: `FIXED_CLIENTS` (clau = REF.FABRICANT, `pv` = venda, `pc` = compra).
+- **Dades fora del codi:** el catàleg `PETT_DB` i les llistes de Bellacer i Trox es carreguen del KV (claus `pettdb`, `bellacer`, `trox`) i del navegador. Mai tornar-les a posar dins `index.html` (el repo és públic). Primera càrrega: «Importar dades (.json)» a la pantalla inicial.
 
 ## Regles de negoci que NO es poden trencar
 
