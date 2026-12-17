@@ -207,6 +207,11 @@
   tr.drag-over { outline: 2px dashed var(--info); outline-offset: -2px; background: var(--info-bg); }
   /* ── END MOVE LINES ── */
 
+  .bat-btn { border: 1px solid transparent; background: none; border-radius: 4px; cursor: pointer; font-size: 12px; padding: 0 3px; margin-left: 4px; filter: grayscale(1); opacity: 0.35; }
+  .bat-btn:hover { opacity: 0.8; }
+  .bat-btn.on { filter: none; opacity: 1; background: var(--success-bg); border-color: var(--success-border); }
+  td.buy-price.zero { background: var(--danger-bg); color: var(--danger); }
+
   /* ── BUY/SELL DIVIDER — PRESERVED FEATURE — do not remove ── */
   td.buy-divider, th.buy-divider { border-left: 2px solid var(--border2) !important; padding-left: 10px !important; }
   /* ── END BUY/SELL DIVIDER ── */
@@ -470,6 +475,7 @@
     </div>
 
     <div id="pvp-check-box"></div>
+    <div id="buy-check-box"></div>
 
     <div class="card">
       <div class="card-label">Línies de la comanda</div>
@@ -2030,9 +2036,9 @@ function renderLines() {
         <div style="color:var(--text3);font-size:11px;display:inline-block;vertical-align:middle;margin-left:4px;">${i+1}</div>
         ${portsBadge}
       </td>
-      <td><input value="${esc(l.code||'')}" data-original="${esc(l.code||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';updatePettRef(${i});" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${codeTitle}"></td>
+      <td><input value="${esc(l.code||'')}" data-original="${esc(l.code||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';updatePettRef(${i});renderBuyChecks();" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${codeTitle}"></td>
       <td class="pett-ref" id="pref-${i}" style="white-space:nowrap;font-size:12px;color:var(--text2);">${esc(pettRefOfLine(l))}</td>
-      <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
+      <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value;renderBuyChecks()" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
       <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
       <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" style="width:65px;"></td>
       <td><input type="text" inputmode="decimal" value="${(isFixedList() || l._dto > 0) ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
@@ -2043,8 +2049,14 @@ function renderLines() {
       <td><button class="btn-danger-ghost" onclick="deleteLine(${i})">×</button></td>
     `;
     tbody.appendChild(tr);
+    if (toPettinaroli() && !isPortsRow) {
+      const on = isBatteryLine(l);
+      tr.cells[0].insertAdjacentHTML('beforeend', `<button class="bat-btn${on ? ' on' : ''}" onclick="toggleBattery(${i})" title="${on ? 'Porta bateria: comanda a part (clica per desmarcar)' : 'Marcar com a article amb bateria'}">🔋</button>`);
+      if (isZeroBuy(l)) tr.querySelector('.buy-price').classList.add('zero');
+    }
   });
   renderPvpCheck();
+  renderBuyChecks();
 }
 
 function getJCIDiscount(code, desc) {
@@ -2141,7 +2153,9 @@ function updateRow(i) {
   if (tBuyCell)  tBuyCell.textContent  = (buyNum != null) ? fmt(buyNum * qty) + ' €' : '—';
   if (discCell)  discCell.textContent  = getDiscount(l);
   const pb = row.querySelector('.pvp-badge'); if (pb) pb.innerHTML = pvpBadgeHtml(i);
+  if (buyCell)   buyCell.classList.toggle('zero', toPettinaroli() && isZeroBuy(l));
   renderPvpCheck();
+  renderBuyChecks();
   renderSummary();
 }
 
@@ -2984,13 +2998,63 @@ function lineSupplier(l) {
   return { code: getSupplierCode(), name: getSupplier() };
 }
 
-// Genera un Excel de compra per proveïdor (mai inclou ports).
+// ─── COMPRES A PETTINAROLI: PREU 0 I ARTICLES AMB BATERIA ──
+// 1) Cap article pot anar a preu de compra 0: s'avisa.
+// 2) Els articles amb bateria van en una comanda de compra a part.
+// Codis LKN amb bateria codificats a l'A3 (17/12/2026). Els nous es marquen amb
+// el botó 🔋 de la línia: es desa al navegador i al KV (clau 'bateries').
+const BATTERY_CODES = new Set([
+  325799, 325854, 325855, 325860, 325878, 325891, 325892, 325922, 325923, 325938,
+  325940, 325946, 325958, 326008, 326009, 326010, 326053, 326054, 326112, 326113, 326703, 326704, 326788, 326791
+].map(n => 'PF-' + n));
+// Confirmats sense bateria (sondes i comptadors d'aigua d'impulsos): no s'avisen.
+const NO_BATTERY_CODES = new Set([325941, 325977, 325978, 325979, 325980].map(n => 'PF-' + n));
+const BATTERY_LS = 'lkn_bateries';
+function getBatteryMarks() {
+  try { return JSON.parse(localStorage.getItem(BATTERY_LS) || '{}') || {}; } catch { return {}; }
+}
+const _lineCode = l => String(l.code || '').trim().toUpperCase();
+// Ordre: marca manual > llista de codis > «BAT» a la descripció (articles nous)
+function isBatteryLine(l) {
+  if (!l || isPortsLine(l)) return false;
+  const c = _lineCode(l), marks = getBatteryMarks();
+  if (c && c in marks) return !!marks[c];
+  return BATTERY_CODES.has(c) || /\bBAT\b/i.test(l.description || '');
+}
+// Comptador que no és a la llista ni marcat: cal que algú confirmi si porta bateria
+function isUnknownMeter(l) {
+  return !isBatteryLine(l) && !isPortsLine(l) && !(_lineCode(l) in getBatteryMarks()) && !NO_BATTERY_CODES.has(_lineCode(l)) && /^\s*CONTADOR/i.test(l.description || '');
+}
+function toggleBattery(i) {
+  const c = _lineCode(lines[i]);
+  if (!c) { alert('Posa primer el codi d\'article.'); return; }
+  const marks = getBatteryMarks();
+  marks[c] = isBatteryLine(lines[i]) ? 0 : 1;
+  localStorage.setItem(BATTERY_LS, JSON.stringify(marks));
+  kvSync.push('bateries');
+  renderLines();
+}
+function toPettinaroli() { return getSupplierCode() === '2262'; }
+function isZeroBuy(l) { return !isPortsLine(l) && !(getLineBuyPrice(l) >= 0.005); }
+const _lineName = l => l.code || l.client_code || l.description || '(sense codi)';
+function renderBuyChecks() {
+  const box = document.getElementById('buy-check-box'); if (!box) return;
+  if (!toPettinaroli()) { box.innerHTML = ''; return; }
+  const names = a => esc(a.map(_lineName).join(', '));
+  const zero = lines.filter(isZeroBuy), bat = lines.filter(isBatteryLine), unk = lines.filter(isUnknownMeter);
+  box.innerHTML =
+    (zero.length ? `<div class="notice warn" style="background:var(--danger-bg);border-color:var(--danger);color:var(--danger);"><b>⛔ ${zero.length} article(s) a preu de compra 0:</b> ${names(zero)}</div>` : '') +
+    (bat.length ? `<div class="notice"><b>🔋 ${bat.length} article(s) amb bateria:</b> ${names(bat)}. Sortiran en una comanda de compra a part.</div>` : '') +
+    (unk.length ? `<div class="notice warn">⚠ Comptador(s) que no són a la llista de bateries: ${names(unk)}. Si en porten, marca'ls amb 🔋 a la línia.</div>` : '');
+}
+
+// Genera un Excel de compra per proveïdor (mai inclou ports); a Pettinaroli,
+// els articles amb bateria van en un Excel a part.
 function exportA3Compra() {
-  // Bellacer/Trox: els articles sense preu de compra a la llista surten a 0, amb avís
-  if (isFixedList()) {
-    const noBuy = lines.filter(l => !isPortsLine(l) && buyInfo(l).unit == null);
-    if (noBuy.length && !confirm('⚠ Aquests articles no tenen preu de compra a la llista de ' + fixedCfg().name + ' i sortiran a 0 a l\'Excel de compra:\n\n' +
-      noBuy.map(l => '- ' + (l.code || l.client_code || l.description || '(sense codi)')).join('\n') + '\n\nVols exportar igualment?')) return;
+  if (toPettinaroli()) {
+    const zero = lines.filter(isZeroBuy);
+    if (zero.length && !confirm('⚠ Aquests articles van a preu de compra 0:\n\n' +
+      zero.map(l => '- ' + _lineName(l)).join('\n') + '\n\nVols exportar igualment?')) return;
   }
   const groups = [];
   lines.filter(l => !isPortsLine(l)).forEach(l => {
@@ -3000,10 +3064,16 @@ function exportA3Compra() {
     g.lines.push(l);
   });
   if (groups.length === 0) groups.push({ code: getSupplierCode(), name: getSupplier(), lines: [] });
-  groups.forEach((g, i) => _exportCompraFile(g.lines, g.name, g.code, groups.length > 1 ? i + 1 : 0));
+  groups.forEach((g, i) => {
+    const part = groups.length > 1 ? i + 1 : 0;
+    const bat = g.code === '2262' ? g.lines.filter(isBatteryLine) : [];
+    const rest = g.lines.filter(l => !bat.includes(l));
+    if (rest.length || !bat.length) _exportCompraFile(rest, g.name, g.code, part);
+    if (bat.length) _exportCompraFile(bat, g.name, g.code, part, true);
+  });
 }
 
-function _exportCompraFile(compraLines, supplier, supplierCode, part) {
+function _exportCompraFile(compraLines, supplier, supplierCode, part, battery) {
   const clientCode   = document.getElementById('v-code').value.trim();
   const clientName   = document.getElementById('v-name').value.trim();
   const orderRef     = document.getElementById('v-ref').value.trim();
@@ -3016,7 +3086,7 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
     : ['Article', 'Cod. Pettinaroli', 'Descripció', 'Unitats', 'Preu compra', 'Total línia'];
 
   const aoa = [
-    ['COMANDA DE COMPRA — LKN Sistemes'],
+    ['COMANDA DE COMPRA — LKN Sistemes' + (battery ? ' · ARTICLES AMB BATERIA' : '')],
     ['Data:', date],
     ['Proveïdor:', supplierCode, supplier],
     ['Client destí:', clientCode, clientName],
@@ -3094,7 +3164,7 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part) {
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Comanda compra');
-  const filename = `A3_COMPRA_${supplierCode || (part ? 'prov' + part : 'prov')}_${orderRef || date.replace(/\//g,'-')}.xlsx`;
+  const filename = `A3_COMPRA_${supplierCode || (part ? 'prov' + part : 'prov')}_${battery ? 'BATERIES_' : ''}${orderRef || date.replace(/\//g,'-')}.xlsx`;
   XLSX.writeFile(wb, filename);
 }
 
@@ -3110,6 +3180,7 @@ function getRecompraSupplier() {
 function onRecompraSupplierInput() {
   const s = { code: document.getElementById('v-sup-code').value.trim(), name: document.getElementById('v-sup-name').value.trim() };
   try { localStorage.setItem('lkn_recompra_supplier', JSON.stringify(s)); } catch {}
+  renderLines();
   renderSummary();
 }
 
@@ -3153,7 +3224,7 @@ function changeKvAuth() {
 
 // Claus del KV → claus del navegador. pettdb, bellacer i trox: dades que abans eren dins el codi.
 const KV_KEYS = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS,
-  pettdb: PETT_DB_LS, bellacer: 'lkn_bellacer_list', trox: 'lkn_trox_list' };
+  pettdb: PETT_DB_LS, bellacer: 'lkn_bellacer_list', trox: 'lkn_trox_list', bateries: BATTERY_LS };
 const kvSync = {
   // Carregar totes les dades des de KV al iniciar
   async load() {

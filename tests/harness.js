@@ -44,7 +44,7 @@ const sandbox = {
   } }),
   localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; }, clear: () => { for (const k in ls) delete ls[k]; } },
   alert: m => { (sandbox.__alerts = sandbox.__alerts || []).push(String(m)); },
-  confirm: () => true,
+  confirm: m => { (sandbox.__confirms = sandbox.__confirms || []).push(String(m)); return !sandbox.__deny; },
   fetch: async () => ({ ok: false, status: 0, json: async () => ({}) }),
   XLSX: (() => {
     const utils = { aoa_to_sheet: a => { sheets.push(a); return {}; }, book_new: () => ({ SheetNames: [], Sheets: {} }), book_append_sheet() {}, encode_cell: c => 'A1', decode_range: () => ({ s: { r: 0, c: 0 }, e: { r: 0, c: 0 } }) };
@@ -167,6 +167,30 @@ check('Excel de compra generat', sheets.length > 0);
 check('Ports mai a l\'Excel de compra', sheets.length > 0 && !/PF-325264|PORTES/i.test(flat));
 check('Excel de compra sense columna Ut.', sheets.length > 0 && !sheets.some(a => a.some(r => (r || []).some(c => String(c).trim() === 'Ut.'))));
 check('Excel de compra amb Cod. Pettinaroli', /Cod\. Pettinaroli/.test(flat));
+
+// ── Compres a Pettinaroli: preu 0 i bateries ──
+{
+  api.scenario = 6;
+  const L = (code, description, unit_price = 100) => ({ code, description, quantity: 1, unit_price, unit: 'UN', discount: 0 });
+  api.orderData = { client_name: 'PROVA', coef: 0.9 };
+  check('Codi de la llista amb bateria (sense BAT a la descripció)', F.isBatteryLine(L('PF-325854', 'CONTADOR BACnet 230V AC')));
+  check('Racors de comptador sense bateria', !F.isBatteryLine(L('PF-325871', 'RACOR 2P LATON PARA CONTADOR')) && !F.isBatteryLine(L('PF-325872', 'RACOR 2P LATON PARA CONTADOR')));
+  check('Sondes i comptadors d\'impulsos sense bateria ni avís', [325941, 325977, 325978, 325979, 325980].every(n => { const l = L('PF-' + n, 'CONTADOR AC M.WMZNC'); return !F.isBatteryLine(l) && !F.isUnknownMeter(l); }));
+  check('Article nou amb BAT a la descripció', F.isBatteryLine(L('PF-999999', 'CONTADOR MBUS BAT U')));
+  check('Comptador nou sense BAT: avís', F.isUnknownMeter(L('PF-999998', 'CONTADOR ENERGIA 230V AC')));
+  check('Preu 0 detectat', F.isZeroBuy(L('PF-325871', 'RACOR', 0)) && !F.isZeroBuy(L('PF-325871', 'RACOR', 10)));
+  api.lines = [L('PF-325799', 'CONTADOR BAT'), L('PF-325871', 'RACOR'), L('PF-325854', 'CONTADOR'), L(api.consts.PORTS_CODE, 'PORTES', 20)];
+  sheets.length = 0;
+  F.exportA3Compra();
+  const codis = sheets.map(a => a.map(r => String((r || [])[0] || '')).filter(c => /^PF-/.test(c)).join());
+  check('Dos Excels de compra: sense i amb bateria', sheets.length === 2 && codis[0] === 'PF-325871' && codis[1] === 'PF-325799,PF-325854', codis.join(' / '));
+  api.lines = [L('PF-325871', 'RACOR', 0)];
+  sheets.length = 0;
+  sandbox.__deny = true; sandbox.__confirms = [];
+  F.exportA3Compra();
+  check('Preu 0: avisa i cancel·lar no genera res', sheets.length === 0 && /preu de compra 0/.test(sandbox.__confirms[0] || ''));
+  sandbox.__deny = false;
+}
 
 // ── 2. Fixtures ──
 if (fixDir && fs.existsSync(fixDir)) {
