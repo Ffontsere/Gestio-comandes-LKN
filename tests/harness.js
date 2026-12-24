@@ -52,7 +52,7 @@ const sandbox = {
   })(), pdfjsLib: stub('pdfjsLib'),
   URL: { createObjectURL: () => '', revokeObjectURL() {} }, Blob: function () {},
   navigator: { clipboard: { writeText: async () => {} } },
-  setTimeout: (f) => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+  setTimeout: (f, ms) => { if (ms !== 30000) Promise.resolve().then(f); return 0; }, atob: s => Buffer.from(s, 'base64').toString('latin1'), console: { log() {}, warn() {}, error() {} }, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
 };
 sandbox.window = sandbox;
 
@@ -73,6 +73,7 @@ globalThis.__api = {
   get scenario(){return scenario}, set scenario(v){scenario=v},
   get lines(){return lines}, set lines(v){lines=v},
   get orderData(){return orderData}, set orderData(v){orderData=v},
+  kvSync, resetModel(){_aiModel=null}, set KV_AUTH(v){KV_AUTH=v}, set fetch(v){fetch=v},
   fns: { ${[...code.matchAll(/^\s*(?:async\s+)?function\s+([A-Za-z0-9_]+)/gm)].map(m => m[1]).filter((v, i, a) => a.indexOf(v) === i).map(n => `${n}: typeof ${n} === 'function' ? ${n} : undefined`).join(', ')} },
   consts: { PORTS_CODE: typeof PORTS_CODE!=='undefined'?PORTS_CODE:null,
             TROX_SUBST: typeof TROX_SUBST!=='undefined'?TROX_SUBST:null,
@@ -192,6 +193,78 @@ check('Excel de compra amb Cod. Pettinaroli', /Cod\. Pettinaroli/.test(flat));
   sandbox.__deny = false;
 }
 
+// ── Correccions de l'auditoria (24/12/2026) ──
+{
+  const ln = (code, quantity, unit_price, x = {}) => ({ code, description: 'ART', quantity, unit_price, discount: 0, ...x });
+  const ord = (lines, x = {}) => ({ client_name: 'TEST', order_ref: 'T1', lines, ...x });
+  const db = JSON.parse(ls.lkn_pett_db || '[]');
+  o = runOrder({ scenario: 4, coef: 0.89, orderData: ord([ln('A1', 1000, 2), ln('A2', 2000, 2)]) });
+  check('Quantitats de 1.000 o més no es divideixen', o.L[0].quantity === 1000 && o.L[1].quantity === 2000);
+  o = runOrder({ scenario: 4, coef: 0.89, orderData: ord([ln(3702092, 1, 600)]) });
+  check('Codi numèric de la IA: no peta i passa a text', o.L[0].code === '3702092');
+  o = runOrder({ scenario: 4, coef: 0.89, orderData: ord([ln('A1', 1, 600), ln('DTO', 1, -50)]) });
+  check('Línia negativa: s\'avisa', o.L.length === 1 && /NO incloses.*DTO/.test(api.orderData._read.join()));
+  o = runOrder({ scenario: 4, coef: 0.89, orderData: ord([ln('A1', 10000, 5, { line_total: 50 })], { net_total: 50 }) });
+  check('Línia i total que no quadren amb el PDF: s\'avisa', api.orderData._read.length === 2);
+  o = runOrder({ scenario: 4, coef: 0.89, orderData: ord([ln('A1', 300, 3.33, { discount: 10, line_total: 899.1 })], { net_total: 899.1 }) });
+  check('Lectura que quadra: cap avís', api.orderData._read.length === 0, api.orderData._read.join());
+
+  // Catàleg abans que correspondències
+  const it = db[1];
+  const seedMap = (k, v) => { const orig = F.populateValidation; ls.lkn_code_map = JSON.stringify({ [k]: v }); api.orderData = ord([ln(it.ref, 1, 600, { client_code: '662' })], { coef: 0.89 }); orig(); return api.lines[0].code; };
+  api.scenario = 4;
+  check('Agent: el catàleg mana sobre una correspondència', seedMap('TEST|662', 'PF-999999') === it.lkn);
+  api.scenario = 5;
+  check('JCI: el catàleg mana sobre una correspondència', seedMap('TEST|662', 'PF-999999') === it.lkn);
+
+  // Coeficient
+  api.scenario = 4; api.orderData = { coef: 0.89 }; api.lines = [ln('A', 1, 100)];
+  elements['v-coef-val'] = stub(); elements['v-coef-val'].value = '89'; F.updateValidationCoef();
+  check('Coeficient 89: sense preu i no es pot aprovar', F.getBuyPriceNum(api.lines[0]) === null && F.getLineBuyPrice(api.lines[0]) === 0 && F.approvalIssues().block.length === 1);
+  elements['v-coef-val'].value = '0.8'; F.updateValidationCoef();
+  check('Coeficient corregit: torna a calcular', F.getBuyPriceNum(api.lines[0]) === 80 && !F.approvalIssues().block.length);
+
+  // Control abans d'aprovar
+  api.orderData = { coef: 0.89 };
+  api.lines = [{ code: api.consts.PORTS_CODE, description: 'PORTES', quantity: 1, unit_price: 20, _ports: true }];
+  check('Només ports: bloqueja', F.approvalIssues().block.length === 1);
+  api.lines = [ln('', 1, 10), ln('A', 0, 10)];
+  check('Sense codi i quantitat 0: bloqueja', F.approvalIssues().block.length === 2);
+  api.lines = [ln('A', 1, 0)];
+  check('Preu 0: demana confirmació', !F.approvalIssues().block.length && /Preu de venda 0/.test(F.approvalIssues().ask.join()));
+
+  // Bellacer: corregir el codi porta els preus nous; ports segons import
+  const items = F.getFixedList(7).items, [c1, c2] = Object.keys(items);
+  o = runOrder({ scenario: 7, orderData: tiny(c1, 0, 1) });
+  api.lines[0].code = c2; F.commitCode(0, { dataset: { changed: '1', original: c1 } });
+  check('Bellacer: codi corregit → preus de l\'article nou', api.lines[0].unit_price === items[c2].pv && api.lines[0].buy_price === items[c2].pc);
+  api.lines[0].quantity = 1000; F.afterLineEdit(0);
+  check('Bellacer: en passar de 400 € es treuen els ports', !api.lines.some(F.isPortsLine));
+  api.lines[0].quantity = 1; F.afterLineEdit(0);
+  check('Bellacer: en baixar de 400 € tornen', api.lines.filter(F.isPortsLine).length === 1);
+  F.deleteLine(1); F.afterLineEdit(0);
+  check('Ports esborrats a mà: no tornen', !api.lines.some(F.isPortsLine));
+
+  // JCI
+  check('JCI: 151L/H i 51L/H no són gamma 51L', F.getJCIDiscount('X', 'VALVULA 151L/H') === 0 && F.getJCIDiscount('X', 'VALVULA 51L/H') === 0 && F.getJCIDiscount('X', 'M.51L 1/2') === 5 && F.getJCIDiscount('X51L', '') === 5);
+  o = runOrder({ scenario: 5, coef: 0.8, orderData: ord([ln('GEN1', 2, 100), ln('G2', 1, 10, { description: 'M.51L' })]) });
+  check('JCI sense gamma: compra = venda × multiplicador; gamma 51L: 5 %', F.getBuyPriceNum(o.L[0]) === 80 && F.getBuyPriceNum(o.L[1]) === 9.5);
+  sheets.length = 0; F.exportA3Compra();
+  const row = c => sheets[0].find(r => r[0] === c);
+  check('JCI: Excel de compra amb preu net i dto. 0 sense gamma', row('GEN1')[4] === 80 && row('GEN1')[5] === 0 && row('G2')[4] === 10 && row('G2')[5] === 0.05);
+  api.orderData.coefInvalid = true;
+  check('JCI: multiplicador no vàlid, no es pot aprovar', F.getBuyPriceNum(o.L[0]) === null && F.approvalIssues().block.length === 1);
+
+  // Utilitats
+  check('Preus escrits a mà', F.parsePrice('1.234,56') === 1234.56 && F.parsePrice('1234.5') === 1234.5 && F.parsePrice('12,5 €') === 12.5);
+  check('Preu unitari amb decimals visibles', F.fmtP(2.9637) === '2.9637' && F.fmtP(3.3) === '3.30' && F.fmtP(100) === '100.00');
+  ls.lkn_order_history = JSON.stringify([{ ref: 'PESA1 Rev.0', client: 'JCI', date: 'x' }]);
+  check('Duplicat: Rev.1 i JCI S.L. es detecten', !!F.isDuplicateOrder('PESA1 Rev.1', 'JCI S.L.') && !F.isDuplicateOrder('PESA2', 'JCI'));
+  check('«BATERIA» a la descripció: es pregunta', F.isUnknownMeter(ln('Z', 1, 1, { description: 'SENSOR CON BATERÍA' })) && F.isUnknownMeter(ln('Z', 1, 1, { description: 'COMPTADOR X' })));
+  const mg = F.kvMerge('history', [{ _id: '1-a' }, { _id: '2-b', status: 'pendent' }], [{ _id: '3-c' }, { _id: '2-b', status: 'validada' }]);
+  check('Núvol: l\'historial s\'ajunta sense perdre res', mg.map(x => x._id).join() === '3-c,2-b,1-a' && mg[1].status === 'validada');
+}
+
 // ── 2. Fixtures ──
 if (fixDir && fs.existsSync(fixDir)) {
   const files = fs.readdirSync(fixDir).filter(f => f.endsWith('.json')).sort();
@@ -209,5 +282,60 @@ if (fixDir && fs.existsSync(fixDir)) {
     (e.codes || []).forEach((c, i) => check('línia ' + (i + 1) + ' codi ' + c, res.L[i] && res.L[i].code === c, res.L[i] && res.L[i].code));
   }
 }
-console.log(`\n${pass} OK, ${fail} KO`);
-process.exit(fail ? 1 : 0);
+
+// ── 3. Núvol i crides a la IA (asíncron) ──
+(async () => {
+  console.log('Núvol i lectura');
+  const kv = api.kvSync, remote = {};
+  let putOk = false;
+  api.KV_AUTH = 'prova';
+  api.fetch = async (u, op) => {
+    const k = u.split('/').pop();
+    if (op && op.method === 'PUT') { if (putOk) remote[k] = JSON.parse(op.body); return { ok: putOk, status: putOk ? 200 : 500, json: async () => ({}) }; }
+    return { ok: true, status: 200, json: async () => ({ value: k in remote ? remote[k] : null }) };
+  };
+  for (const k in ls) delete ls[k];
+  remote.history = [{ _id: '1-a' }];
+  F.addToHistory({ _id: '2-b' });
+  await kv.push('history');
+  await kv.load();
+  check('Pujada fallida: la comanda no es perd en recarregar', F.getHistory().map(x => x._id).join() === '2-b,1-a', JSON.stringify(F.getHistory()));
+  putOk = true;
+  await kv.retry();
+  check('Reintent: arriba al servidor i deixa d\'estar pendent', remote.history.length === 2 && !Object.keys(F.kvDirty()).length);
+  await kv.load();
+  check('Tot sincronitzat: el servidor continua manant', F.getHistory().length === 2);
+
+  let calls = 0;
+  const reply = (status, body) => { api.fetch = async u => { if (u.endsWith('/api')) calls++; return { ok: status === 200, status, json: async () => body }; }; };
+  reply(200, { content: [{ text: '{"client_name":"T","lines":[{"code":3702092,"description":"A","quantity":1,"unit_price":5}]}' }] });
+  api.scenario = 4; await F.extractPDF('AAAA', 'x.pdf');
+  check('Lectura correcta: una sola crida', calls === 1 && api.lines[0].code === '3702092', calls);
+  calls = 0; reply(400, { error: { message: 'pdf no vàlid' } }); await F.extractPDF('AAAA', 'x.pdf');
+  check('Petició rebutjada: no es repeteix', calls === 1, calls);
+  calls = 0; reply(529, { error: { type: 'overloaded_error', message: 'x' } }); await F.extractPDF('AAAA', 'x.pdf');
+  check('Servidor saturat: 5 intents', calls === 5, calls);
+
+  // Model d'IA: sempre l'últim Haiku, amb marxa enrere si falla
+  const good = { content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"client_name":"T","lines":[{"code":"A","description":"A","quantity":1,"unit_price":5}]}' }] };
+  const used = [];
+  const models = (latest, bad) => { used.length = 0; api.resetModel(); api.fetch = async (u, op) => {
+    if (u.endsWith('/model')) return { ok: !!latest, status: latest ? 200 : 404, json: async () => ({ model: latest }) };
+    if (!u.endsWith('/api')) return { ok: true, status: 200, json: async () => ({ value: null }) };
+    const b = JSON.parse(op.body); used.push(b.model);
+    const ko = b.model === bad;
+    return { ok: !ko, status: ko ? 400 : 200, json: async () => ko ? { error: { message: 'no' } } : good };
+  }; };
+  delete ls.lkn_model_ok;
+  models(''); await F.extractPDF('AAAA', 'x.pdf');
+  check('Worker sense /model: Haiku 5.5', used.join() === 'claude-haiku-5-5' && api.lines.length > 0, used.join());
+  models('claude-haiku-9-1'); await F.extractPDF('AAAA', 'x.pdf');
+  check('Haiku nou: es fa servir sol', used.join() === 'claude-haiku-9-1' && ls.lkn_model_ok === 'claude-haiku-9-1', used.join());
+  models('claude-haiku-9-2', 'claude-haiku-9-2'); await F.extractPDF('AAAA', 'x.pdf');
+  check('Haiku nou que falla: torna a l\'anterior', used.join() === 'claude-haiku-9-2,claude-haiku-9-1' && ls.lkn_model_ok === 'claude-haiku-9-1', used.join());
+  models('claude-opus-9'); await F.extractPDF('AAAA', 'x.pdf');
+  check('Un model que no és Haiku no s\'accepta', used.join() === 'claude-haiku-5-5,claude-haiku-9-1'.split(',')[0], used.join());
+
+  console.log(`\n${pass} OK, ${fail} KO`);
+  process.exit(fail ? 1 : 0);
+})();

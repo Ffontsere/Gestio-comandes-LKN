@@ -1,6 +1,7 @@
 {
-  "name": "Exemple sintètic JCI (descompte de gamma Pettinaroli 5 % i 6 %, ports 15 €)",
+  "name": "Exemple sintètic JCI (descompte de gamma Pettinaroli 5 % i 6 %, ports 15 €; sense gamma, preu net × 0,89)",
   "scenario": 5,
+  "coef": 0.89,
   "orderData": {
     "client_name": "CLIENT PROVA",
     "order_ref": "EXEMPLE-JCI-1",
@@ -12,7 +13,7 @@
   },
   "expect": {
     "venda": 256.5,
-    "compra": 229.4,
+    "compra": 225.94,
     "ports": 15,
     "lines": 4,
     "no_unknown_buy": true,

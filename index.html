@@ -455,7 +455,7 @@
 
     <!-- ── SC4 COEF CARD — PRESERVED FEATURE — do not remove ── -->
     <div class="card" id="sc4-coef-card" style="display:none;">
-      <div class="card-label">Coeficient de compra <span class="badge badge-warn">Escenari 4</span></div>
+      <div class="card-label">Coeficient de compra <span class="badge badge-warn" id="v-coef-scope"></span></div>
       <div class="coef-row">
         <span style="font-size:13px;color:var(--text2);">Preu compra = preu venda ×</span>
         <input type="number" id="v-coef-val" step="0.001" min="0.001" max="0.999" value="0.890"
@@ -602,12 +602,22 @@ const FIXED_CLIENTS = {
   8: { name: 'Trox',     key: 'lkn_trox_list',     prefix: 'trox',     def: EMPTY_FIXED_LIST }
 };
 function fixedCfg(n) { return FIXED_CLIENTS[n == null ? scenario : n]; }
+// JSON del navegador amb memòria: només es torna a interpretar si el text ha canviat
+// (la tarifa té milers d'articles i es consulta a cada tecla). No modificar el resultat.
+const _lsJsonCache = {};
+function lsJson(key) {
+  const raw = localStorage.getItem(key) || '';
+  const c = _lsJsonCache[key];
+  if (c && c.raw === raw) return c.val;
+  let val = null;
+  try { val = raw ? JSON.parse(raw) : null; } catch {}
+  _lsJsonCache[key] = { raw, val };
+  return val;
+}
 function getFixedList(n) {
   const cfg = fixedCfg(n);
-  try {
-    const o = JSON.parse(localStorage.getItem(cfg.key) || 'null');
-    if (o && o.items && Object.keys(o.items).length) return { ...o, custom: true };
-  } catch {}
+  const o = lsJson(cfg.key);
+  if (o && o.items && Object.keys(o.items).length) return { ...o, custom: true };
   return { ...cfg.def(), custom: false };
 }
 function fixedLookup(code) {
@@ -627,6 +637,7 @@ function parseFixedWorkbook(wb) {
   const iCode = h.findIndex(c => up(c).trim() === 'CODIGO');
   const iPc = h.findIndex(c => up(c).includes('DIRECTO PETTINAROLI'));
   let iPv = h.findIndex(c => up(c).includes('NETO COMPRA BELLACER'));
+  const isBellacerList = iPv >= 0;
   if (iPv < 0) iPv = h.findIndex(c => up(c).includes('NETO') && !up(c).includes('DIRECTO')); // Trox: PRECIO NETO DESDE PLATAFORMA LKN BARCELONA
   if (iPc < 0 || iPv < 0) throw new Error('No trobo les columnes de preu (DIRECTO PETTINAROLI / PRECIO NETO)');
   const iFig = h.findIndex(c => up(c).trim() === 'FIGURA'), iMed = h.findIndex(c => up(c).trim() === 'MEDIDA');
@@ -657,7 +668,7 @@ function parseFixedWorkbook(wb) {
       }
     }
   }
-  return { meta: { valid, source: '' }, items, skipped };
+  return { meta: { valid, source: '' }, items, skipped, isBellacerList };
 }
 function parseDMY(str) { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(str || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1], 23, 59, 59) : null; }
 function fixedListExpired(n) { const d = parseDMY(getFixedList(n).meta.valid); return !!d && d < new Date(); }
@@ -681,11 +692,15 @@ function loadFixedList(n, file) {
       const r = parseFixedWorkbook(XLSX.read(e.target.result, { type: 'array' }));
       const cnt = Object.keys(r.items).length;
       if (!cnt) throw new Error('No s\'ha trobat cap article amb preu');
+      if (r.isBellacerList !== (n === 7)) throw new Error('Aquest Excel ' + (r.isBellacerList ? 'és la llista de Bellacer' : 'no té la columna de preu de Bellacer') + ' i l\'estàs carregant a ' + cfg.name + '. No s\'ha desat res.');
+      const perdua = Object.keys(r.items).filter(c => r.items[c].pv < r.items[c].pc);
       r.meta.source = file.name;
       localStorage.setItem(cfg.key, JSON.stringify({ meta: r.meta, items: r.items }));
       kvSync.push(cfg.prefix);
       renderFixedStatus(n);
-      alert(`Llista de ${cfg.name} carregada: ${cnt} articles` + (r.skipped ? ` (${r.skipped} files saltades per codi o preu no vàlid)` : ''));
+      alert(`Llista de ${cfg.name} carregada: ${cnt} articles` + (r.skipped ? ` (${r.skipped} files saltades per codi o preu no vàlid)` : '') +
+        (r.meta.valid ? '' : '\n⚠ No he trobat la data de validesa: no podré avisar quan caduqui.') +
+        (perdua.length ? `\n⚠ ${perdua.length} articles amb venda per sota de compra: ${perdua.slice(0, 8).join(', ')}` : ''));
     } catch (err) { alert('Error llegint la llista: ' + err.message); }
   };
   reader.readAsArrayBuffer(file);
@@ -738,11 +753,8 @@ const TARIFA_LS = 'lkn_pett_tarifa';
 const PVP_TOL = 0.015; // diferència <= 1,5 cèntims = arrodoniment, no és error
 let pvpCheckOn = false;
 function getTarifa() {
-  try {
-    const o = JSON.parse(localStorage.getItem(TARIFA_LS) || 'null');
-    if (o && o.items && Object.keys(o.items).length) return o;
-  } catch {}
-  return null;
+  const o = lsJson(TARIFA_LS);
+  return o && o.items && Object.keys(o.items).length ? o : null;
 }
 function parseTarifaWorkbook(wb) {
   const up = v => String(v == null ? '' : v).toUpperCase();
@@ -809,13 +821,13 @@ function loadTarifa(file) {
 }
 function resetTarifa() {
   if (!confirm('Esborrar la tarifa carregada?')) return;
-  localStorage.removeItem(TARIFA_LS); renderTarifaStatus();
+  localStorage.removeItem(TARIFA_LS); setKvDirty('tarifa', false); renderTarifaStatus();
   try { fetch(`${KV_URL}/tarifa`, { method: 'DELETE', headers: { 'X-Auth-Token': KV_AUTH } }).catch(() => {}); } catch {}
 }
 // Codis candidats per buscar la línia a la tarifa: el codi original extret del
 // PDF, el codi del client i, si ja s'ha resolt a codi LKN (PF-xxxx), la ref. Pettinaroli de la BD.
 function pvpCandidates(l) {
-  const out = [l._ref0, l.client_code, l.code];
+  const out = l._editFrom != null ? [l.code] : [l._ref0, l.client_code, l.code]; // codi corregit a mà: mana el nou
   const pe = l.code ? PETT_DB.find(e => e.lkn === l.code) : null;
   if (pe) out.push(pe.ref);
   return out.filter(Boolean).map(c => String(c).trim().toUpperCase());
@@ -848,11 +860,11 @@ function pvpBadgeHtml(i) {
 }
 function applyTarifaPrice(i) {
   const r = pvpCheck(lines[i]); if (!r || r.state !== 'diff') return;
-  setLinePvp(lines[i], r.tar); renderLines(); renderSummary();
+  setLinePvp(lines[i], r.tar); syncAutoPorts(); renderLines(); renderSummary();
 }
 function applyAllTarifa() {
   lines.forEach(l => { const r = pvpCheck(l); if (r && r.state === 'diff') setLinePvp(l, r.tar); });
-  renderLines(); renderSummary();
+  syncAutoPorts(); renderLines(); renderSummary();
 }
 // Activa la revisió automàticament si hi ha tarifa carregada i la comanda té
 // línies amb descompte (client de tarifa − descompte); es pot forçar a mà.
@@ -932,8 +944,8 @@ function _normTxt(s) {
 function _buildModelIdx() {
   let items = {};
   try { items = (getFixedList(7) || {}).items || {}; } catch (e) {}
-  const key = Object.keys(items).length + '|' + PETT_DB.length;
-  if (_modelIdx && _modelIdxKey === key) return _modelIdx;
+  const first = Object.keys(items).length ? items : null;
+  if (_modelIdx && _modelIdxKey.db === PETT_DB && _modelIdxKey.items === first) return _modelIdx;
   const byRef = new Map();
   PETT_DB.forEach(e => {
     if (!e.ref) return;
@@ -948,7 +960,7 @@ function _buildModelIdx() {
     else byRef.get(r).txt += ' | ' + d;
   });
   _modelIdx = [...byRef.values()];
-  _modelIdxKey = key;
+  _modelIdxKey = { db: PETT_DB, items: first };
   return _modelIdx;
 }
 function _hasWord(txt, w) {
@@ -1009,8 +1021,8 @@ function pettRefOfLine(l) {
   if (!l || isPortsLine(l)) return '';
   const c = String(l.code || '').trim().toUpperCase();
   if (!c) return '';
-  if (!_pettRefIdx) {
-    _pettRefIdx = { lkn: new Map(), ref: new Map() };
+  if (!_pettRefIdx || _pettRefIdx.db !== PETT_DB) {
+    _pettRefIdx = { db: PETT_DB, lkn: new Map(), ref: new Map() };
     PETT_DB.forEach(e => {
       if (e.ref) { _pettRefIdx.lkn.set(e.lkn.trim().toUpperCase(), e.ref); _pettRefIdx.ref.set(e.ref.trim().toUpperCase(), e.ref); }
     });
@@ -1049,7 +1061,7 @@ const PORTS_DESC_RE = /^\s*PORTE?S?\b/i;
 function isPortsLine(l) {
   if (!l) return false;
   if (l._ports === true) return true;
-  if (l.code && l.code.trim().toUpperCase() === PORTS_CODE) return true;
+  if (l.code && String(l.code).trim().toUpperCase() === PORTS_CODE) return true;
   if (l.description && PORTS_DESC_RE.test(l.description)) return true;
   return false;
 }
@@ -1065,6 +1077,28 @@ function addPortsLine() {
     _ports: true, id: Date.now(),
   });
   renderLines(); renderSummary();
+}
+
+// Ports automàtics segons l'import: Bellacer < 400 €, Agent comercial < 500 €.
+// Es tornen a avaluar en editar la comanda. Només es treu la línia que ha posat
+// l'eina (_auto); si l'usuari l'esborra o la canvia, mana l'usuari.
+function autoPortsLimit() { return isBellacer() ? 400 : isAgent() ? 500 : null; }
+function syncAutoPorts() {
+  const limit = autoPortsLimit();
+  if (limit == null || orderData._portsManual) return false;
+  const total = lines.filter(l => !isPortsLine(l)).reduce((s, l) => s + l.quantity * l.unit_price, 0);
+  const auto = lines.findIndex(l => l._auto);
+  if (total >= limit && auto >= 0) { lines.splice(auto, 1); return true; }
+  if (total < limit && !lines.some(isPortsLine)) {
+    lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true, _auto: true });
+    return true;
+  }
+  return false;
+}
+// Després d'editar unitats o preu d'una línia (en sortir del camp)
+function afterLineEdit(i) {
+  if (lines[i]) ownPorts(lines[i]);
+  if (syncAutoPorts()) renderKeepFocus();
 }
 
 // ─── INIT ─────────────────────────────────────────────────
@@ -1095,16 +1129,19 @@ function isTrox() { return scenario === 8; }
 // Modes amb llista de preus fixos de venda i compra (Bellacer, Trox)
 function isFixedList() { return isBellacer() || isTrox(); }
 // Modes on el preu de compra = preu de venda × coeficient (orderData.coef)
-function usesCoef() { return isAgent() || isRecompra(); }
+// (a JCI, només els articles sense gamma amb descompte: vegeu buyInfo)
+function usesCoef() { return isAgent() || isRecompra() || isJCI(); }
 
+let _busy = false; // llegint un PDF: ni canvi de mode ni un segon fitxer
 function selectScenario(n) {
+  if (_busy) return;
   n = normSc(n);
   scenario = n;
   SC_BUTTONS.forEach(i => {
     const btn = document.getElementById('sc-btn-' + i);
     if (btn) btn.classList.toggle('active', n === i);
   });
-  document.getElementById('coef-box').classList.toggle('visible', n === 4 || n === 6);
+  document.getElementById('coef-box').classList.toggle('visible', n === 4 || n === 5 || n === 6);
   document.getElementById('excel-box').classList.toggle('visible', n === 1);
   document.getElementById('bellacer-box').classList.toggle('visible', n === 7);
   document.getElementById('trox-box').classList.toggle('visible', n === 8);
@@ -1126,6 +1163,8 @@ function selectScenario(n) {
 // Totes les funcions de càlcul (getBuyPrice, getBuyPriceNum, getDiscount,
 // getLineBuyPrice) han de llegir el coeficient via getSc4Coef(), MAI
 // directament del DOM, per evitar el bug de doble font (coef-val vs v-coef-val).
+function validCoef(v) { return v > 0 && v <= 1; }
+const coefText = v => validCoef(v) ? `= ${(v*100).toFixed(1)}% del preu de venda` : '⚠ Coeficient no vàlid: ha de ser més gran que 0 i com a màxim 1';
 function getSc4Coef() {
   if (orderData && orderData.coef > 0) return orderData.coef;
   const dom = parseFloat(document.getElementById('coef-val').value);
@@ -1134,8 +1173,8 @@ function getSc4Coef() {
 
 function updateCoefPreview() {
   const v = parseFloat(document.getElementById('coef-val').value) || 0;
-  document.getElementById('coef-preview').textContent = `= ${(v*100).toFixed(1)}% del preu de venda`;
-  if (v > 0) orderData.coef = v; // mantenir la font única de veritat sincronitzada
+  document.getElementById('coef-preview').textContent = coefText(v);
+  if (validCoef(v)) orderData.coef = v; // mantenir la font única de veritat sincronitzada
   // Si ja hi ha línies renderitzades (escenari 4), refrescar preu compra i totals
   if (usesCoef() && lines && lines.length) renderLines();
 }
@@ -1143,8 +1182,9 @@ function updateCoefPreview() {
 // ── SC4 COEF CARD (pantalla validació) — PRESERVED FEATURE — do not remove ──
 function updateValidationCoef() {
   const v = parseFloat(document.getElementById('v-coef-val').value) || 0;
-  document.getElementById('v-coef-preview').textContent = `= ${(v*100).toFixed(1)}% del preu de venda`;
-  orderData.coef = v;   // font única de veritat
+  document.getElementById('v-coef-preview').textContent = coefText(v);
+  orderData.coefInvalid = !validCoef(v);         // sense preu de compra fins que sigui vàlid
+  if (!orderData.coefInvalid) orderData.coef = v; // font única de veritat
   renderLines();        // recalcular preu compra de totes les línies
   renderSummary();
 }
@@ -1265,7 +1305,11 @@ function handleDropMain(e) {
 }
 
 function handleFile(file) {
-  if (!file) return;
+  if (!file || _busy) return;
+  if (usesCoef() && !validCoef(parseFloat(document.getElementById('coef-val').value))) {
+    alert('El coeficient de compra no és vàlid. Ha de ser més gran que 0 i com a màxim 1 (per exemple, 0,89).');
+    return;
+  }
   // Escenaris 1-3: llegir l'Excel CC directament (sense PDF)
   if (isCC() && window._ccWorkbook) {
     processExcelCC(file.name);
@@ -1493,7 +1537,7 @@ async function readA3Pdf(file) {
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const buf = await file.arrayBuffer();
-    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
     const pages = [];
     for (let n = 1; n <= doc.numPages; n++) {
       const tc = await (await doc.getPage(n)).getTextContent();
@@ -1510,7 +1554,7 @@ async function readA3Pdf(file) {
     orderData = {
       client_name: r.client_name, client_code: r.client_code,
       order_ref: r.order_ref, budget_ref: r.a3_order, delivery_address: '',
-      lines: r.lines, scenario, coef: (coefDom > 0 && coefDom < 1) ? coefDom : 0.89,
+      lines: r.lines, scenario, coef: validCoef(coefDom) ? coefDom : 0.89,
       filename: file.name, _exact: true,
     };
     populateValidation();
@@ -1547,7 +1591,82 @@ function stopProgress() {
 }
 
 // ─── API CALL ─────────────────────────────────────────────
+// Model d'IA: sempre l'últim Haiku. El Worker (GET /model) el consulta a Anthropic un cop
+// al dia. Si no respon, es fa servir MODEL_DEFAULT. Si un model nou rebutja la petició,
+// es torna a l'últim que va funcionar en aquest navegador.
+const AI_URL = 'https://lkn-proxy.ffontsere.workers.dev';
+const MODEL_DEFAULT = 'claude-haiku-5-5';
+const MODEL_OK_LS = 'lkn_model_ok';
+let _aiModel = null, _aiModelNote = '';
+async function aiModel() {
+  if (_aiModel) return _aiModel;
+  let m = '';
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch(AI_URL + '/model', { headers: { 'X-Auth-Token': KV_AUTH }, signal: ctl.signal });
+    if (r.ok) m = (await r.json()).model || '';
+    clearTimeout(t);
+  } catch {}
+  if (!/^claude-haiku-[\w.-]+$/.test(m)) return MODEL_DEFAULT; // no es memoritza: es torna a provar
+  return (_aiModel = m);
+}
+async function callAI(system, b64) {
+  const send = model => fetch(AI_URL + '/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
+    body: JSON.stringify({
+      model,
+      max_tokens: 32000, // inclou el raonament del model
+      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: [
+        { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+        { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
+      ]}]
+    })
+  });
+  const known = localStorage.getItem(MODEL_OK_LS);
+  let model = await aiModel(), resp = await send(model);
+  const safe = known || MODEL_DEFAULT;
+  if ((resp.status === 400 || resp.status === 404) && model !== safe) {
+    const r2 = await send(safe);
+    if (r2.ok) {
+      _aiModelNote = `⚠ El model d'IA nou (${model}) ha rebutjat la petició. S'ha llegit amb l'anterior (${safe}): cal revisar l'eina.`;
+      _aiModel = safe; // només aquesta sessió
+      return r2;
+    }
+  }
+  if (resp.ok) {
+    if (known !== model) {
+      localStorage.setItem(MODEL_OK_LS, model);
+      _aiModelNote = `ℹ Model d'IA nou: ${model}. Revisa aquesta primera comanda amb més atenció.`;
+    }
+  }
+  return resp;
+}
+
 async function extractPDF(b64, filename) {
+  if (_busy) return;
+  _busy = true;
+  let parsed = null;
+  try { parsed = await requestExtraction(b64); }
+  finally { _busy = false; }
+  if (!parsed) return;
+  // Fora dels reintents: un error en omplir la pantalla no ha de tornar a cridar la IA
+  try {
+    window._pdfBlob = b64ToBlob(b64, 'application/pdf');
+    // Capturar el coef de la pantalla inicial en el moment d'omplir la validació
+    const coefDom = parseFloat(document.getElementById('coef-val').value);
+    const coefFinal = validCoef(coefDom) ? coefDom : 0.89;
+    orderData = { ...parsed, scenario, coef: coefFinal, filename };
+    populateValidation();
+    jciAfterExtract();
+  } catch (err) {
+    showExtractionError('Error intern en preparar la validació: ' + err.message, false);
+  }
+}
+
+// Crida la IA i retorna l'objecte de la comanda, o null si no ha estat possible (ja s'ha avisat)
+async function requestExtraction(b64) {
   const sys = `Ets un assistent d'extracció de dades de comandes de venda per a una empresa HVAC (LKN Sistemes).
 Extreu les dades de la comanda i retorna ÚNICAMENT un objecte JSON vàlid, sense cap text addicional, sense markdown, sense backticks.
 Format exacte:
@@ -1566,12 +1685,16 @@ Format exacte:
       "unit": "unitat de mesura si apareix (ut, m, kg, caixa, pack, joc, conjunt). Si no apareix, usar 'UN'",
       "quantity": número,
       "unit_price": número o 0 si no apareix preu al document,
-      "discount": número (0 si no n'hi ha)
+      "discount": número (0 si no n'hi ha),
+      "line_total": import total de la línia tal com surt al document, o null si no hi és
     }
-  ]
+  ],
+  "net_total": total net de la comanda sense IVA que declara el document, o null si no hi és
 }
 IMPORTANT: Inclou TOTES les línies d'article amb quantitat > 0, independentment de si tenen preu o no. Si no hi ha columna de preu al document, posa unit_price: 0. Ignora únicament notes, observacions i condicions mediambientals. Per al camp code usa SEMPRE el codi després de s/ref: quan existeixi.
-SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma "," és separador de MILERS (no decimal) i el punt "." pot ser separador de milers. REGLA OBLIGATÒRIA: si veus "10,000" al document, significa 10 unitats (la coma separa milers, no és decimal). Si veus "1.850" significa 1850. Si veus "3.300" significa 3300. Per als camps quantity i unit_price SEMPRE retorna el número real sense cap separador: "10,000" → quantity: 10, "30,000" → quantity: 30, "2,000" → quantity: 2, "10,000" NO és deu mil en aquest context. En comandes HVAC les quantitats habituals són entre 1 i 500 unitats.`;
+Inclou també les línies negatives (abonaments, descomptes) amb el seu signe.
+Els codis són SEMPRE text entre cometes, encara que només tinguin xifres. No calculis line_total ni net_total: copia'ls del document.
+SEPARADORS NUMÈRICS CRÍTICS: retorna sempre números JSON (punt decimal, sense separador de milers). En documents espanyols la coma i el punt poden ser separador decimal o de milers: decideix-ho comprovant que quantitat × preu × (1 − descompte/100) quadri amb l'import de la línia. Exemples: "10,000" amb preu 5,00 i import 50,00 → quantity 10; "2.000" amb preu 1,50 i import 3.000,00 → quantity 2000. Les quantitats de 1.000 o més són possibles (per exemple, metres de tub). Si la línia no porta import per comprovar-ho: "10,000" → 10, "30,000" → 30, "1.850" → 1850, "3.300" → 3300.`;
 
   // PRESERVED — política de reintents: overloaded_error d'Anthropic és transitori
   // (pics de trànsit a l'API), no un bug. maxRetries alt + backoff exponencial
@@ -1593,49 +1716,44 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
         await new Promise(r => setTimeout(r, waitMs));
       }
 
-      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
-        body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
-          max_tokens: 16384,
-          system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: [
-            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
-            { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
-          ]}]
-        })
-      });
+      const resp = await callAI(sys, b64);
 
       if (!resp.ok) {
         if (resp.status === 401) {
           clearKvAuth();
           stopProgress();
           alert('Clau del servidor incorrecta. Fes clic a l\'indicador de sincronització (a dalt) i torna-la a entrar.');
-          return;
+          return null;
         }
-        const err = await resp.json();
+        const err = await resp.json().catch(() => ({}));
         if (err.error && err.error.type === 'authentication_error') {
           stopProgress();
           alert('Error d\'autenticació API. Comprova la configuració del Worker.');
-          return;
+          return null;
         }
         lastWasOverload = !!(err.error && err.error.type === 'overloaded_error');
-        lastError = err.error?.message || `HTTP ${resp.status}`;
-        if (attempt === maxRetries) {
+        lastError = err.error?.message || (typeof err.error === 'string' ? err.error : '') || `HTTP ${resp.status}`;
+        // Petició rebutjada (PDF no vàlid, massa gran...): repetir-la no serveix de res
+        const permanent = resp.status >= 400 && resp.status < 500 && ![408, 409, 429].includes(resp.status);
+        if (permanent || attempt === maxRetries) {
           stopProgress();
           showExtractionError(lastError, lastWasOverload);
-          return;
+          return null;
         }
         continue;
       }
       lastWasOverload = false;
 
       const data = await resp.json();
-      stopProgress();
+      if (data.stop_reason === 'refusal') {
+        stopProgress();
+        showExtractionError('La IA ha refusat llegir aquest document. Entra la comanda a mà o prova amb un altre PDF.');
+        return null;
+      }
       if (data.stop_reason === 'max_tokens') {
+        stopProgress();
         showExtractionError('La resposta de la IA s\'ha tallat per longitud (comanda amb massa línies). Prova de dividir el PDF en parts més petites.');
-        return;
+        return null;
       }
       const text = data.content.map(i => i.text || '').join('');
       const clean = text.replace(/```json[\s\S]*?```|```[\s\S]*?```/g, t => t.replace(/```json|```/g, '')).trim();
@@ -1643,6 +1761,7 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
       let parsed;
       try {
         parsed = JSON.parse(clean);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('format inesperat');
       } catch(parseErr) {
         // Log raw response for diagnosis
         console.error('Resposta crua de l\'API:', text);
@@ -1651,28 +1770,19 @@ SEPARADORS NUMÈRICS CRÍTICS: En documents espanyols/iberoamericans, la coma ",
         if (attempt === maxRetries) {
           stopProgress();
           showExtractionError(lastError, false);
-          return;
+          return null;
         }
         continue;
       }
 
-      // Store PDF blob for preview
-      window._pdfBlob = b64ToBlob(b64, 'application/pdf');
-      // Capturar el coef de la pantalla inicial: llegim el DOM en el moment
-      // d'enviar el PDF, no abans, per garantir que reflecteix el valor actual.
-      // Prioritat: (1) valor DOM si l'usuari l'ha canviat, (2) default 0.89.
-      const coefDom = parseFloat(document.getElementById('coef-val').value);
-      const coefFinal = (coefDom > 0 && coefDom < 1) ? coefDom : 0.89;
-      orderData = { ...parsed, scenario, coef: coefFinal, filename };
-      populateValidation();
-      jciAfterExtract();
-      return;
+      stopProgress();
+      return parsed;
     } catch(err) {
       lastError = err.message;
       if (attempt === maxRetries) {
         stopProgress();
         showExtractionError(lastError, lastWasOverload);
-        return;
+        return null;
       }
     }
   }
@@ -1697,6 +1807,11 @@ function showExtractionError(detail, isOverload) {
 
 // ─── POPULATE VALIDATION ──────────────────────────────────
 function populateValidation() {
+  // La IA pot retornar un codi només de xifres com a número: tot a text
+  const txt = v => v == null ? '' : String(v);
+  orderData.lines = (Array.isArray(orderData.lines) ? orderData.lines : []).filter(l => l && typeof l === 'object')
+    .map(l => ({ ...l, code: txt(l.code), client_code: txt(l.client_code), description: txt(l.description), unit: txt(l.unit) }));
+  ['client_name', 'order_ref', 'budget_ref', 'delivery_address', 'contact_person'].forEach(k => { orderData[k] = txt(orderData[k]); });
   document.getElementById('jci-save-card').style.display = 'none';
   document.getElementById('v-name').value = orderData.client_name || '';
   // Auto-fill client A3 code from profile
@@ -1737,6 +1852,7 @@ function populateValidation() {
   // ── SC4 COEF CARD — PRESERVED FEATURE — do not remove ──
   const sc4CoefCard = document.getElementById('sc4-coef-card');
   sc4CoefCard.style.display = usesCoef() ? 'block' : 'none';
+  document.getElementById('v-coef-scope').textContent = isJCI() ? 'Articles sense gamma 51L / 52CET / BF2SE / BF4SE' : scName(scenario);
   if (usesCoef()) {
     document.getElementById('v-coef-val').value = orderData.coef || 0.890;
     const pct = ((orderData.coef || 0.890) * 100).toFixed(1);
@@ -1759,37 +1875,33 @@ function populateValidation() {
     return ['EACH','EA','PCS','PC','PIEZA','UND','U'].includes(v) ? 'UN' : (v || 'UN');
   };
 
-  // parseDocNum: normalitza números extrets de documents espanyols on la coma
-  // és separador de milers (p.ex. "10,000" = 10, no deu mil).
-  // Doble defensa: (1) strings amb format → neteja separadors
-  //               (2) números enters múltiple de 1000 → divideix per 1000 si sembla quantitat
-  const parseDocNum = (val, isQty) => {
+  // parseDocNum: normalitza números extrets de documents espanyols ("10,000" = 10).
+  // Les quantitats de 1.000 o més són vàlides (metres de tub): no es toquen, es
+  // contrasten amb l'import de la línia (readIssues).
+  const parseDocNum = val => {
     if (typeof val === 'string') {
       const s = val.trim();
       // Format amb punt de milers i coma decimal: "1.850,50" → 1850.50
       if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
         return parseFloat(s.replace(/\./g, '').replace(',', '.'));
       }
+      // Format anglès: "1,234.56" → 1234.56
+      if (/^-?\d{1,3}(,\d{3})+\.\d+$/.test(s)) return parseFloat(s.replace(/,/g, ''));
       // Coma decimal simple: "10,5" → 10.5
       return parseFloat(s.replace(',', '.')) || 0;
     }
     if (typeof val === 'number') {
-      // Heurística de seguretat per a quantitats: si és enter múltiple de 1000
-      // i >= 1000, probablement l'AI ha interpretat "10,000" com 10000.
-      // En context HVAC les quantitats > 999 que siguin múltiple exacte de 1000
-      // amb valor >= 1000 s'escalen per 1000. Màxim raonable: 999 unitats.
-      // (No s'aplica a dades llegides de l'A3: ja són exactes)
-      if (isQty && !orderData._exact && Number.isInteger(val) && val >= 1000 && val % 1000 === 0) {
-        return val / 1000;
-      }
       return val;
     }
     return 0;
   };
 
-  lines = (orderData.lines || [])
-    .map(l => ({ ...l, quantity: parseDocNum(l.quantity, true), unit_price: parseDocNum(l.unit_price, false), discount: parseDocNum(l.discount, false) }))
-    .filter(l => l.quantity > 0 && (l.unit_price == null || l.unit_price >= 0))
+  const parsedLines = orderData.lines
+    .map(l => ({ ...l, quantity: parseDocNum(l.quantity), unit_price: parseDocNum(l.unit_price), discount: parseDocNum(l.discount) }));
+  const keep = l => l.quantity > 0 && l.unit_price >= 0;
+  orderData._read = isCC() ? null : readIssues(parsedLines, parsedLines.filter(l => !keep(l)), parseDocNum(orderData.net_total));
+  lines = parsedLines
+    .filter(keep)
     .map((l, i) => { l.unit = normalizeUnit(l.unit);
       l._ref0 = String(l.code || '').trim(); // codi original del PDF (per revisar el PVP a la tarifa)
       // Client amb tarifa − descompte (Agent comercial): el PDF porta PVP + % dto.
@@ -1803,7 +1915,11 @@ function populateValidation() {
       // Try to resolve code from mapping table
       // Recompra: els codis ja són LKN de l'A3, no es reinterpreten.
       // Bellacer/Trox: REF.FABRICANT és el codi Pettinaroli exacte (es resol a la BD Pettinaroli).
-      const mapped = (orderData._exact || isFixedList()) ? null : resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
+      // Agent comercial i JCI: el catàleg mana; la taula de correspondències és el pla B.
+      l._desc0 = l.description;
+      const cat = (isAgent() || isJCI()) && !isPortsLine(l) ? searchPettDB(l.code, l.description) : null;
+      const inCat = cat && (cat.match === 'ref' || cat.match === 'lkn');
+      const mapped = (orderData._exact || isFixedList() || inCat) ? null : resolveCodeFromMap(orderData.client_name, l.client_code || l.code);
       if (mapped && !l._pett_resolved) {
         l._mapped = true;
         l._original_code = l.code;
@@ -1848,6 +1964,7 @@ function populateValidation() {
 
   // Ports automàtics (PORTS_CODE i PORTS_DESC definits a l'àmbit global)
   const hasPortes = lines.some(isPortsLine);
+  if (hasPortes) orderData._portsManual = true; // els ports del PDF manen
 
   if (scenario === 5 && !hasPortes) {
     // Escenari 5 (JCI): sempre ports
@@ -1856,17 +1973,9 @@ function populateValidation() {
     // Trox: sempre 20€ de ports, sigui quin sigui l'import
     lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
   } else if (isBellacer() && !hasPortes) {
-    // Bellacer: comandes de menys de 400€ → 20€ de ports
-    const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
-    if (totalVenda < 400) {
-      lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
-    }
+    syncAutoPorts(); // Bellacer: comandes de menys de 400€ → 20€ de ports
   } else if (scenario === 4 && !hasPortes) {
-    // Escenari 4 (agent comercial): ports si total venda < 500€
-    const totalVenda = lines.reduce((s, l) => s + (l.quantity * l.unit_price), 0);
-    if (totalVenda < 500) {
-      lines.push({ code: PORTS_CODE, description: PORTS_DESC, quantity: 1, unit_price: 20.00, discount: 0, unit: 'UN', _ports: true });
-    }
+    syncAutoPorts(); // Agent comercial: ports si total venda < 500€
   }
   renderLines();
   renderSummary();
@@ -1880,11 +1989,26 @@ function populateValidation() {
     document.getElementById('pdf-preview-btn').style.display = '';
   }
 
-  // Duplicate order warning
-  if (isDuplicateOrder(orderData.order_ref, orderData.client_name)) {
+  if (_aiModelNote && !orderData._exact && !isCC()) {
     const notice = document.createElement('div');
     notice.className = 'notice warn';
-    notice.textContent = '⚠ Atenció: Ja existeix una comanda amb la mateixa referència i client a l\'historial. Podria ser un duplicat.';
+    notice.textContent = _aiModelNote;
+    _aiModelNote = '';
+    document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
+  }
+  if (orderData._read && orderData._read.length) {
+    const notice = document.createElement('div');
+    notice.className = 'notice warn';
+    notice.style.whiteSpace = 'pre-line';
+    notice.textContent = '⚠ Revisa la lectura del PDF:\n' + orderData._read.map(t => '· ' + t).join('\n');
+    document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
+  }
+  // Duplicate order warning
+  const dup = isDuplicateOrder(orderData.order_ref, orderData.client_name);
+  if (dup) {
+    const notice = document.createElement('div');
+    notice.className = 'notice warn';
+    notice.textContent = '⚠ Atenció: aquesta comanda ja és a l\'historial (' + dup.client + ', ref. ' + dup.ref + ', ' + dup.date + '). Podria ser un duplicat o una revisió.';
     document.getElementById('step-validate').insertBefore(notice, document.getElementById('step-validate').children[1]);
   }
   if (troxSubst.length) {
@@ -1903,18 +2027,44 @@ function populateValidation() {
   }
 }
 
+// Contrasta el que s'ha llegit amb el que declara el document: import de cada línia i
+// total. No corregeix res, només avisa (a la validació i abans d'aprovar).
+function readIssues(all, dropped, netTotal) {
+  const name = l => l.code || l.client_code || l.description || '(sense codi)';
+  const net = l => l.quantity * l.unit_price * (1 - (l.discount || 0) / 100);
+  const num = v => typeof v === 'number' ? v : (v ? _chkNum(v) : 0);
+  const tol = l => 0.02 + Math.abs(l.quantity) * 0.0051; // preus arrodonits a 2 decimals
+  const out = [];
+  if (!all.length) out.push('No s\'ha llegit cap article al document.');
+  if (dropped.length) out.push('Línies NO incloses (quantitat 0 o import negatiu): ' + dropped.map(l => `${name(l)} (${l.quantity} × ${fmtP(l.unit_price)})`).join(', '));
+  if (orderData._exact) return out; // PDF d'A3: ja porta la seva pròpia comprovació
+  const bad = all.filter(l => l.unit_price > 0 && num(l.line_total) && Math.abs(net(l) - num(l.line_total)) > tol(l));
+  if (bad.length) out.push('Unitats × preu no quadra amb l\'import del PDF: ' + bad.map(l => `${name(l)} (${l.quantity} × ${fmtP(l.unit_price)} ≠ ${fmt(num(l.line_total))})`).join(', '));
+  const big = all.filter(l => l.quantity >= 1000 && !(l.unit_price > 0 && num(l.line_total)));
+  if (big.length) out.push('Quantitat de 1.000 o més sense import per comprovar-la: ' + big.map(l => `${name(l)} (${l.quantity})`).join(', '));
+  if (netTotal > 0 && all.every(l => l.unit_price)) {
+    const sum = all.reduce((s, l) => s + net(l), 0);
+    if (Math.abs(sum - netTotal) > all.reduce((s, l) => s + tol(l), 0.02))
+      out.push(`La suma de línies (${fmt(sum)} €) no quadra amb el total del PDF (${fmt(netTotal)} €): pot faltar o sobrar alguna línia`);
+  }
+  if (isJCI()) {
+    const dto = all.filter(l => l.discount > 0);
+    if (dto.length) out.push('El PDF porta descompte i a Johnson Controls no s\'aplica: ' + dto.map(l => `${name(l)} (${l.discount}%)`).join(', '));
+  }
+  return out;
+}
+
 function checkPettAutoDiscount() {
   const cn = (orderData.client_name || '').toLowerCase();
   const isJCI = scenario === 5 || JCI.some(j => cn.includes(j));
   if (!isJCI) { document.getElementById('pett-auto-msg').textContent = ''; return; }
-  const linesArr = orderData.lines || [];
-  const has5 = linesArr.some(l => PETT5.some(g => (l.code+l.description).toUpperCase().includes(g.toUpperCase())));
-  const has6 = linesArr.some(l => PETT6.some(g => (l.code+l.description).toUpperCase().includes(g.toUpperCase())));
+  const dtos = (orderData.lines || []).filter(l => !isPortsLine(l)).map(l => getJCIDiscount(l.code, l.description));
+  const has5 = dtos.includes(5), has6 = dtos.includes(6);
   let msg = 'Client JCI detectat. ';
   if (has5 && has6) msg += 'Gamma mixta — línies 51L/52CET/BF2SE: 5%, BF4SE: 6%.';
   else if (has5) msg += 'Gamma 51L/52CET/BF2SE → descompte automàtic 5%.';
   else if (has6) msg += 'Gamma BF4SE → descompte automàtic 6%.';
-  else msg += 'Selecciona l\'escenari manualment.';
+  if (scenario === 5 && dtos.includes(0)) msg += (has5 || has6 ? ' ' : '') + 'Articles sense gamma: preu net amb el coeficient de compra.';
   document.getElementById('pett-auto-msg').textContent = msg;
 }
 
@@ -1963,19 +2113,19 @@ function renderLines() {
     // Cerca a la DB Pettinaroli si escau
     let pettMatch = null;
     let codeStyle = 'min-width:90px;';
-    let codeTitle = l.client_code ? `Codi client: ${esc(l.client_code||'')}` : '';
+    let codeTitle = l.client_code ? `Codi client: ${l.client_code||''}` : '';
     if (l._mapped) {
       codeStyle = 'min-width:90px;background:var(--info-bg);border-color:var(--info-border);color:var(--info);';
-      codeTitle = `Resolt automàticament des de la taula de correspondències (codi client: ${esc(l._original_code||l.client_code||'')})`;
+      codeTitle = `Resolt automàticament des de la taula de correspondències (codi client: ${l._original_code||l.client_code||''})`;
     }
     if (isPett) {
       if (!isPortsLine(l)) pettMatch = searchPettDB(l.code, l.description);
       if (pettMatch && (pettMatch.match === 'ref' || pettMatch.match === 'lkn')) {
         // Coincidència EXACTA: resoldre automàticament codi + descripció
-        if (!l._pett_resolved) { lines[i].code = pettMatch.lkn; lines[i].description = pettMatch.desc; lines[i]._pett_resolved = true; }
+        if (!l._pett_resolved) { lines[i].code = pettMatch.lkn; lines[i].description = pettMatch.desc; lines[i]._pett_resolved = true; if (pettMatch.fuzzy) lines[i]._fuzzy = `Resolt per model i mida a ${pettMatch.ref}, no per codi exacte: comprova-ho`; }
         codeStyle = 'min-width:90px;background:var(--success-bg);border-color:var(--success-border);color:var(--success);';
         codeTitle = `Trobat: ${pettMatch.lkn} (${pettMatch.match === 'ref' ? 'per ref. proveïdor' : 'per codi LKN'})`;
-        if (pettMatch.fuzzy) codeTitle = `Resolt per model i mida a ${pettMatch.ref}` + (pettMatch.noPF ? ' — ATENCIÓ: aquest article no té codi PF a la BD; cal donar-lo d\'alta a l\'A3' : ` (${pettMatch.lkn})`);
+        if (l._fuzzy) { codeTitle = l._fuzzy + (pettMatch.noPF ? '. Aquest article no té codi PF: cal donar-lo d\'alta a l\'A3' : ''); codeStyle = 'min-width:90px;background:var(--info-bg);border-color:var(--info-border);color:var(--info);'; }
         if (pettMatch.noPF) codeStyle = 'min-width:90px;background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn);';
       } else if (pettMatch) {
         // Coincidència PARCIAL: només suggerir, MAI sobreescriure dades
@@ -2019,6 +2169,12 @@ function renderLines() {
       ? `<div title="Aquesta línia es detecta com a ports i s'exclourà del XLSX de compra" style="font-size:9px;color:#1F4E78;font-weight:700;margin-top:3px;background:#e6f3ff;padding:1px 4px;border-radius:6px;display:inline-block;">🚛 PORTS</div>`
       : '';
 
+    const buyCell = needsManualBuy(l)
+      ? `<input type="text" inputmode="decimal" class="buy-manual" value="${buyNum != null ? fmtP(buyNum) : ''}" placeholder="Preu?" title="Preu de compra a indicar a mà" oninput="setManualBuy(${i},this.value)" style="width:80px;border-color:var(--border2);">`
+      : bp;
+    // Si s'ha canviat el que deia el PDF, es veu a sota
+    const orig = [l._ref0 && l._ref0 !== l.code ? l._ref0 : '', l._desc0 && l._desc0 !== l.description ? l._desc0 : ''].filter(Boolean).join(' · ');
+    const origHtml = orig ? `<div class="orig-pdf" style="font-size:11px;color:var(--text2);padding-left:6px;">PDF: ${esc(orig)}</div>` : '';
     const tr = document.createElement('tr');
     tr.draggable = true;
     tr.addEventListener('dragstart', e => _onDragStart(e, i));
@@ -2036,14 +2192,14 @@ function renderLines() {
         <div style="color:var(--text3);font-size:11px;display:inline-block;vertical-align:middle;margin-left:4px;">${i+1}</div>
         ${portsBadge}
       </td>
-      <td><input value="${esc(l.code||'')}" data-original="${esc(l.code||'')}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';updatePettRef(${i});renderBuyChecks();" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${codeTitle}"></td>
+      <td><input value="${esc(l.code||'')}" data-original="${esc(l._editFrom ?? (l.code||''))}" oninput="lines[${i}].code=this.value;lines[${i}]._pett_resolved=true;this.dataset.changed='1';updatePettRef(${i});renderBuyChecks();" onblur="commitCode(${i},this);if(lines[${i}] && isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="${codeStyle}" title="${esc(codeTitle)}"></td>
       <td class="pett-ref" id="pref-${i}" style="white-space:nowrap;font-size:12px;color:var(--text2);">${esc(pettRefOfLine(l))}</td>
-      <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value;renderBuyChecks()" onblur="if(isPortsLine(lines[${i}]) !== ${isPortsRow}) renderLines()" style="min-width:500px;"></td>
+      <td><input value="${esc(l.description||'')}" oninput="lines[${i}].description=this.value;renderBuyChecks()" onblur="commitDesc(${i},${isPortsRow},${needsManualBuy(l)})" style="min-width:500px;">${origHtml}</td>
       <td><input value="${esc(l.unit||'UN')}" oninput="lines[${i}].unit=this.value" style="width:45px;font-size:11px;text-align:center;"></td>
-      <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" style="width:65px;"></td>
-      <td><input type="text" inputmode="decimal" value="${(isFixedList() || l._dto > 0) ? String(+(l.unit_price||0).toFixed(4)) : (l.unit_price||0).toFixed(2)}" oninput="lines[${i}].unit_price=parseFloat(this.value.replace(',','.'))||0;if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
+      <td><input type="number" value="${l.quantity||0}" min="0" step="any" oninput="lines[${i}].quantity=parseFloat(this.value)||0;updateRow(${i})" onchange="afterLineEdit(${i})" style="width:65px;"></td>
+      <td><input type="text" inputmode="decimal" value="${fmtP(l.unit_price||0)}" oninput="lines[${i}].unit_price=parsePrice(this.value);if(lines[${i}]._dto>0)lines[${i}]._pvp=lines[${i}].unit_price/(1-lines[${i}]._dto/100);updateRow(${i})" onchange="afterLineEdit(${i})" style="${priceStyle}" title="${priceTitle}"><div class="pvp-badge" style="font-size:9px;line-height:1.3;margin-top:2px;white-space:nowrap;">${pvpBadgeHtml(i)}</div></td>
       <td class="total-sell" style="white-space:nowrap;">${fmt(totalSell)} €</td>
-      <td class="buy-price buy-divider">${bp}</td>
+      <td class="buy-price buy-divider">${buyCell}</td>
       <td class="total-buy" style="white-space:nowrap;">${totalBuyTxt}</td>
       <td class="disc-val">${disc}</td>
       <td><button class="btn-danger-ghost" onclick="deleteLine(${i})">×</button></td>
@@ -2065,8 +2221,10 @@ function getJCIDiscount(code, desc) {
   // per no perdre la gamma quan el codi del proveïdor s'ha resolt al codi intern.
   const pettEntry = PETT_DB.find(function(e) { return e.lkn === code; });
   const full = pettEntry ? (s + ' ' + pettEntry.desc.toUpperCase()) : s;
-  if (PETT6.some(g => full.includes(g.toUpperCase()))) return 6;
-  if (PETT5.some(g => full.includes(g.toUpperCase()))) return 5;
+  // «51L» no ha de coincidir amb un cabal: ni 151L/H ni 51L/H
+  const has = g => new RegExp((/^\d/.test(g) ? '(^|[^0-9])' : '') + g + '(?!\\s*\\/\\s*H)', 'i').test(full);
+  if (PETT6.some(has)) return 6;
+  if (PETT5.some(has)) return 5;
   return 0;
 }
 
@@ -2088,15 +2246,17 @@ function buyInfo(l) {
     if (isPortsLine(l)) return { rule: 'ports', unit: sell, dto: 0 };
     return { rule: 'file', unit: l.buy_price > 0 ? l.buy_price : null, dto: 0 };
   }
-  if (usesCoef()) { // Agent comercial i Recompra
+  if (usesCoef() && !isJCI()) { // Agent comercial i Recompra
     if (isPortsLine(l)) return { rule: 'ports', unit: sell, dto: 0 };
     // orderData.coef és la font única de veritat (via getSc4Coef)
-    return { rule: 'coef', unit: sell * getSc4Coef(), dto: 0 };
+    return { rule: 'coef', unit: orderData.coefInvalid ? null : sell * getSc4Coef(), dto: 0 };
   }
   if (isJCI()) {
     if (isPortsLine(l)) return { rule: 'ports', unit: 15.00, dto: 0 };
     const d = getJCIDiscount(l.code, l.description);
-    return { rule: 'jci', unit: d > 0 ? sell * (1 - d/100) : sell, dto: d };
+    if (d > 0) return { rule: 'jci', unit: sell * (1 - d/100), dto: d };
+    // Sense gamma amb descompte: preu net amb el multiplicador de compra
+    return { rule: 'jci-net', unit: orderData.coefInvalid ? null : sell * getSc4Coef(), dto: 0 };
   }
   if (pettMode === 'net') {
     const m = parseFloat(document.getElementById('pett-mult').value) || 0.89;
@@ -2115,7 +2275,7 @@ function getBuyPrice(l) {
   if (b.rule === 'auto') return 'Automàtic A3';
   if (b.unit == null) return '—';
   if (b.rule === 'ports' && isJCI()) return '15,00 €';
-  return fmt(b.unit) + ' €' + (b.dto > 0 ? ' (-' + b.dto + '%)' : '');
+  return fmtP(b.unit) + ' €' + (b.rule === 'jci' && b.dto > 0 ? ' (-' + b.dto + '%)' : '');
 }
 
 // % de descompte real entre preu de compra i preu de venda
@@ -2125,7 +2285,8 @@ function getDiscount(l) {
   if (!sell || sell === 0) return '—';
   const b = buyInfo(l);
   if (b.rule === 'auto') return '—'; // Automàtic A3, no es pot calcular
-  if (b.unit === null || b.unit === sell) return '0%';
+  if (b.unit === null) return '—';
+  if (b.unit === sell) return '0%';
   const pct = Math.round((1 - b.unit / sell) * 1000) / 10;
   return pct > 0 ? '-' + pct + '%' : pct + '%';
 }
@@ -2133,6 +2294,63 @@ function getDiscount(l) {
 // Preu de compra unitari com a número, o null quan és desconegut
 function getBuyPriceNum(l) { return buyInfo(l).unit; }
 // ── END PREU DE COMPRA ──
+
+// Línies on el preu de compra no es pot deduir i s'ha d'escriure a mà:
+// articles fora de la llista de Bellacer/Trox.
+function needsManualBuy(l) {
+  if (isPortsLine(l)) return false;
+  return isFixedList() && l._bellacer !== true;
+}
+function setManualBuy(i, v) { lines[i].buy_price = parsePrice(v); updateRow(i); }
+// Preu escrit a mà: "1.234,56", "1234,56" o "1234.56"
+function parsePrice(v) {
+  const t = String(v || '').replace(/[€\s]/g, '');
+  return parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0;
+}
+
+// Redibuixa la taula després de sortir d'un camp, conservant el focus on hagi anat a parar
+function renderKeepFocus() {
+  setTimeout(() => {
+    const a = document.activeElement, tr = a && a.closest ? a.closest('#lines-tbody tr') : null;
+    const r = tr ? tr.rowIndex : -1, td = tr ? a.closest('td').cellIndex : -1;
+    renderLines(); renderSummary();
+    const row = r > 0 ? document.getElementById('lines-tbody').rows[r - 1] : null;
+    const inp = row && row.cells[td] ? row.cells[td].querySelector('input') : null;
+    if (inp) inp.focus();
+  }, 0);
+}
+// Si l'usuari toca la línia de ports automàtica, passa a ser seva
+function ownPorts(l) { if (l._auto) { l._auto = false; orderData._portsManual = true; } }
+
+// En sortir del camp de codi, si s'ha canviat: resol el codi amb el catàleg i, a
+// Bellacer/Trox, torna a buscar els preus (els de l'article anterior ja no valen).
+function commitCode(i, inp) {
+  const l = lines[i];
+  if (!l || inp.dataset.changed !== '1') return;
+  inp.dataset.changed = '';
+  if (l._editFrom == null) l._editFrom = inp.dataset.original;
+  l.code = String(l.code || '').trim();
+  ownPorts(l);
+  if (isCC() || isRecompra()) return;
+  delete l._fuzzy; delete l._mapped;
+  if (!isPortsLine(l)) {
+    const m = searchPettDB(l.code, l.description);
+    const exact = m && !m.fuzzy && (m.match === 'ref' || m.match === 'lkn') ? m : null;
+    if (isFixedList()) {
+      const hit = fixedLookup(l.code) || (exact && fixedLookup(exact.ref));
+      l._bref = exact ? exact.ref : l.code;
+      l.unit_price = hit ? hit.pv : 0; l.buy_price = hit ? hit.pc : 0; l._bellacer = !!hit;
+    }
+    if (exact) { l.code = exact.lkn; l.description = exact.desc; }
+  }
+  syncAutoPorts(); renderKeepFocus();
+}
+// En sortir de la descripció: pot canviar ports o la gamma JCI
+function commitDesc(i, wasPorts, wasManual) {
+  const l = lines[i];
+  if (l && (isPortsLine(l) !== wasPorts || needsManualBuy(l) !== wasManual)) { ownPorts(l); renderKeepFocus(); }
+  else if (l && isJCI()) updateRow(i); // la gamma (i el descompte) surt de la descripció
+}
 
 function updateRow(i) {
   const l = lines[i];
@@ -2149,7 +2367,7 @@ function updateRow(i) {
   const qty       = l.quantity || 0;
   const sell      = l.unit_price || 0;
   if (sellCell)  sellCell.textContent  = fmt(qty * sell) + ' €';
-  if (buyCell)   buyCell.textContent   = getBuyPrice(l);
+  if (buyCell && !buyCell.querySelector('.buy-manual')) buyCell.textContent = getBuyPrice(l);
   if (tBuyCell)  tBuyCell.textContent  = (buyNum != null) ? fmt(buyNum * qty) + ' €' : '—';
   if (discCell)  discCell.textContent  = getDiscount(l);
   const pb = row.querySelector('.pvp-badge'); if (pb) pb.innerHTML = pvpBadgeHtml(i);
@@ -2162,7 +2380,10 @@ function updateRow(i) {
 // Alias per compatibilitat amb codi extern que pugui cridar updateBuyPrice
 function updateBuyPrice(i) { updateRow(i); }
 
-function deleteLine(i) { lines.splice(i, 1); renderLines(); renderSummary(); }
+function deleteLine(i) {
+  if (isPortsLine(lines[i])) orderData._portsManual = true; // l'usuari no vol ports: no es tornen a posar
+  lines.splice(i, 1); syncAutoPorts(); renderLines(); renderSummary();
+}
 
 function addLine() {
   lines.push({ code:'', description:'', quantity:1, unit_price:0, discount:0, id:Date.now() });
@@ -2172,9 +2393,21 @@ function addLine() {
 // ─── SUMMARY ─────────────────────────────────────────────
 function renderSummary() {
   const total = lines.reduce((s, l) => s + l.quantity * l.unit_price, 0);
+  // Compra i marge dels articles (sense ports). Sense preu de compra, no hi ha marge.
+  let buyRows = '';
+  if (!isCC()) {
+    const arts = lines.filter(l => !isPortsLine(l));
+    const unk = arts.filter(l => !(getBuyPriceNum(l) > 0)).length;
+    const buy = arts.reduce((s, l) => s + l.quantity * (getBuyPriceNum(l) || 0), 0);
+    const sell = arts.reduce((s, l) => s + l.quantity * l.unit_price, 0);
+    const m = sell - buy;
+    buyRows = `
+    <div class="summary-row"><span style="color:var(--text2);">Total compra (sense ports)</span><span>${unk ? `<span style="color:var(--danger);">⚠ falten ${unk} preus de compra</span>` : fmt(buy) + ' €'}</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Marge dels articles</span><span${!unk && m < 0 ? ' style="color:var(--danger);"' : ''}>${unk || !(sell > 0) ? '—' : fmt(m) + ' € (' + (m / sell * 100).toFixed(1) + '%)'}</span></div>`;
+  }
   document.getElementById('summary-content').innerHTML = `
     <div class="summary-row"><span style="color:var(--text2);">Línies d'article</span><span>${lines.length}</span></div>
-    <div class="summary-row"><span style="color:var(--text2);">Total venda (sense IVA)</span><span>${fmt(total)} €</span></div>
+    <div class="summary-row"><span style="color:var(--text2);">Total venda (sense IVA)</span><span>${fmt(total)} €</span></div>${buyRows}
     <div class="summary-row"><span style="color:var(--text2);">Adreça entrega</span><span>${selectedAddr === 'new' ? '⚠ Crear nova a A3' : 'Del PDF'}</span></div>
     <div class="summary-row"><span>Proveïdor compra</span><span>${getSupplier()}</span></div>
   `;
@@ -2201,10 +2434,35 @@ function selectAddr(type, el) {
 }
 
 // ─── APPROVE ──────────────────────────────────────────────
+// Control abans d'aprovar. block: no es pot aprovar. ask: cal confirmar-ho.
+function approvalIssues() {
+  const block = [], ask = [];
+  if (isCC()) return { block, ask }; // Control de costos: pendent
+  const arts = lines.map((l, i) => ({ l, n: i + 1 })).filter(x => !isPortsLine(x.l));
+  const nm = a => a.slice(0, 8).map(x => `línia ${x.n} (${x.l.code || x.l.description || 's/codi'})`).join(', ') + (a.length > 8 ? ` i ${a.length - 8} més` : '');
+  const add = (list, text, test) => { const a = arts.filter(x => test(x.l)); if (a.length) list.push(text + ': ' + nm(a)); };
+  if (!arts.length) block.push('La comanda no té cap article');
+  add(block, 'Sense codi d\'article', l => !String(l.code || '').trim());
+  add(block, 'Quantitat 0 o no vàlida', l => !(l.quantity > 0));
+  if (usesCoef() && orderData.coefInvalid) block.push('El coeficient de compra no és vàlid');
+  add(ask, 'Preu de venda 0', l => !(l.unit_price > 0));
+  add(ask, 'Sense preu de compra', l => !(getBuyPriceNum(l) > 0));
+  add(ask, 'Venda per sota del preu de compra', l => l.unit_price > 0 && getBuyPriceNum(l) > l.unit_price + 0.00005);
+  if (!isRecompra()) {
+    if (!PETT_DB.length) ask.push('No hi ha catàleg de codis carregat: no s\'han pogut comprovar els articles');
+    else add(ask, 'Codi que no és al catàleg', l => l.code && !PETT_DB.some(e => e.lkn.toUpperCase() === String(l.code).trim().toUpperCase()));
+  }
+  (orderData._read || []).forEach(t => ask.push(t));
+  return { block, ask };
+}
+
 function approveOrder() {
   const clientCode = document.getElementById('v-code').value.trim();
   if (!clientCode) { alert('Introdueix el codi de client A3 abans d\'aprovar.'); document.getElementById('v-code').focus(); return; }
   if (lines.length === 0) { alert('La comanda no té línies.'); return; }
+  const issues = approvalIssues();
+  if (issues.block.length) { alert('No es pot aprovar la comanda:\n\n' + issues.block.map(t => '⛔ ' + t).join('\n')); return; }
+  if (issues.ask.length && !confirm('Revisa abans d\'aprovar:\n\n' + issues.ask.map(t => '⚠ ' + t).join('\n') + '\n\nVols aprovar-la igualment?')) return;
 
   const total = lines.reduce((s,l) => s + l.quantity * l.unit_price, 0);
   document.getElementById('done-card').innerHTML = `
@@ -2271,6 +2529,14 @@ function approveOrder() {
     }
   });
 
+  // Un codi de client que en aquesta comanda correspon a més d'un article no es desa mai
+  const targets = {};
+  const seen = (from, to) => { from = String(from || '').trim().toUpperCase(); to = String(to || '').trim().toUpperCase(); if (from && to) (targets[from] = targets[from] || new Set()).add(to); };
+  lines.forEach(l => { new Set([l.client_code, l._original_code, l._ref0]).forEach(c => seen(c, l.code)); });
+  codeInputs.forEach(inp => seen(inp.dataset.original, inp.value));
+  for (let k = newMappings.length - 1; k >= 0; k--)
+    if (targets[newMappings[k].clientCode.trim().toUpperCase()]?.size > 1) newMappings.splice(k, 1);
+
   // Recompra parteix de l'A3: no hi ha res a validar
   document.getElementById('btn-check-order').style.display = isRecompra() ? 'none' : '';
   showStep('step-done');
@@ -2325,7 +2591,7 @@ function approvedOrderData() {
   const val = id => document.getElementById(id).value.trim();
   let addr = (document.getElementById('v-addr-detected').textContent || '').trim();
   if (addr === 'No detectada al PDF' || addr === '—') addr = '';
-  const cp = (addr.match(/\b\d{5}\b/) || [''])[0];
+  const cp = (addr.match(/\b\d{4}-\d{3}\b/) || addr.match(/\b\d{5}\b/) || [''])[0];
   return {
     approved: true,
     client_name: val('v-name'), order_ref: val('v-ref'),
@@ -2390,7 +2656,7 @@ function parseA3Delivery(items) {
 async function readCheckA3(file) {
   if (typeof pdfjsLib === 'undefined') throw new Error('No s\'ha pogut carregar el lector de PDF (pdf.js).');
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   const pages = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const tc = await (await doc.getPage(n)).getTextContent();
@@ -2422,29 +2688,21 @@ Regles:
 - Retorna els números com a números JSON. En documents espanyols la coma pot ser separador decimal o de milers: decideix-ho comprovant que quantitat × preu quadri amb l'import de la línia.`;
 
 async function extractCheckClient(b64) {
-  const body = JSON.stringify({
-    model: 'claude-haiku-4-5-20251001',
-    max_tokens: 16384,
-    system: [{ type: 'text', text: CHECK_PROMPT, cache_control: { type: 'ephemeral' } }],
-    messages: [{ role: 'user', content: [
-      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
-      { type: 'text', text: 'Extreu les dades de la comanda en format JSON.' }
-    ]}]
-  });
   const maxRetries = 5;
   for (let attempt = 1; ; attempt++) {
     try {
-      const resp = await fetch('https://lkn-proxy.ffontsere.workers.dev/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH }, body });
-      if (resp.status === 401) { clearKvAuth(); throw new Error('Clau del servidor incorrecta: fes clic a l\'indicador de sincronització i torna-la a entrar.'); }
+      const resp = await callAI(CHECK_PROMPT, b64);
+      if (resp.status === 401) { clearKvAuth(); throw Object.assign(new Error('Clau del servidor incorrecta: fes clic a l\'indicador de sincronització i torna-la a entrar.'), { final: true }); }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error?.message || 'HTTP ' + resp.status);
+      if (data.stop_reason === 'refusal') throw Object.assign(new Error('La IA ha refusat llegir aquest document.'), { final: true });
       if (data.stop_reason === 'max_tokens') throw new Error('Resposta de la IA tallada: comanda massa llarga.');
       const text = data.content.map(i => i.text || '').join('').replace(/```json|```/g, '').trim();
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed.lines) || !parsed.lines.length) throw new Error('No s\'han trobat línies a la comanda del client.');
       return parsed;
     } catch (err) {
-      if (attempt >= maxRetries) throw err;
+      if (err.final || attempt >= maxRetries) throw err;
       await new Promise(r => setTimeout(r, Math.min(1500 * Math.pow(2, attempt - 1), 15000)));
     }
   }
@@ -2493,7 +2751,7 @@ function compareOrders(client, a3) {
     const street = _chkWords(client.delivery_street).filter(w => /^\d+$/.test(w) || (w.length > 2 && !generic.has(w)));
     const missing = street.filter(w => !have.has(w));
     const cp = _chkKey(client.delivery_postal_code);
-    const badCp = cp && !have.has(cp);
+    const badCp = cp && !_chkWords(client.delivery_postal_code).every(w => have.has(w)); // Portugal: 2710-089
     const numMissing = missing.some(w => /^\d+$/.test(w));
     let level = 'ok', note = '';
     if (!d.address) { level = 'error'; note = 'No s\'ha trobat adreça d\'enviament a l\'A3'; }
@@ -2688,6 +2946,8 @@ function resetAll() {
 }
 
 function fmt(n) { return (Math.round(n * 100) / 100).toFixed(2); }
+// Preu unitari: 2 decimals com a mínim i fins a 4 si n'hi ha (2.9637 no s'ha de veure com 2.96)
+function fmtP(n) { const t = (+n || 0).toFixed(4); return t.replace(/0{1,2}$/, ''); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
 // ─── CLIENT PROFILES (Codi A3 + coeficient per client) ──
@@ -2719,10 +2979,10 @@ function saveCodeMap(map) { localStorage.setItem('lkn_code_map', JSON.stringify(
 function resolveCodeFromMap(clientName, clientCode) {
   if (!clientCode) return null;
   const map = getCodeMap();
-  const key = (clientName || '').toUpperCase().trim() + '|' + clientCode.toUpperCase().trim();
+  const key = (clientName || '').toUpperCase().trim() + '|' + String(clientCode).toUpperCase().trim();
   if (map[key]) return map[key];
   // Also try without client name (global mapping)
-  const globalKey = '*|' + clientCode.toUpperCase().trim();
+  const globalKey = '*|' + String(clientCode).toUpperCase().trim();
   return map[globalKey] || null;
 }
 
@@ -2802,8 +3062,8 @@ function addToHistory(order) {
   const idx = order._id ? h.findIndex(o => o._id === order._id) : -1;
   if (idx >= 0) h[idx] = order;
   else h.unshift(order);
-  // Keep max 500 entries
-  if (h.length > 500) h.length = 500;
+  // Màxim 500: s'esborren les més antigues, però mai una pendent de validar
+  for (let k = h.length - 1; h.length > 500 && k >= 0; k--) if (h[k].status !== 'pendent') h.splice(k, 1);
   saveHistory(h);
 }
 
@@ -2926,6 +3186,7 @@ const _XLS_HEADER_STYLE = {
 };
 const _XLS_TOTAL_STYLE  = { font: { bold: true }, border: { top: { style: 'medium', color: { rgb: '000000' } } } };
 const _XLS_CURRENCY_FMT = '#,##0.00 "€"';
+const _XLS_PRICE_FMT = '#,##0.00## "€"'; // preu unitari: mostra fins a 4 decimals, si n'hi ha
 
 function exportA3() {
   const clientCode = document.getElementById('v-code').value.trim();
@@ -2964,7 +3225,7 @@ function exportA3() {
     const r = firstData + i, l = lines[i];
     const v = (l.quantity||0) * (l.unit_price||0);
     ws['F' + r] = { t: 'n', f: `D${r}*E${r}`, v: v, z: _XLS_CURRENCY_FMT };
-    if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
+    if (ws['E' + r]) ws['E' + r].z = _XLS_PRICE_FMT;
   }
   if (lines.length > 0) {
     const tot = lines.reduce((s,l) => s + (l.quantity||0)*(l.unit_price||0), 0);
@@ -3021,9 +3282,11 @@ function isBatteryLine(l) {
   if (c && c in marks) return !!marks[c];
   return BATTERY_CODES.has(c) || /\bBAT\b/i.test(l.description || '');
 }
-// Comptador que no és a la llista ni marcat: cal que algú confirmi si porta bateria
+// Comptador, o article que diu «bateria», que no és a la llista ni marcat: cal que algú ho
+// confirmi. No es decideix sol: «batería» també és la d'un climatitzador.
 function isUnknownMeter(l) {
-  return !isBatteryLine(l) && !isPortsLine(l) && !(_lineCode(l) in getBatteryMarks()) && !NO_BATTERY_CODES.has(_lineCode(l)) && /^\s*CONTADOR/i.test(l.description || '');
+  return !isBatteryLine(l) && !isPortsLine(l) && !(_lineCode(l) in getBatteryMarks()) && !NO_BATTERY_CODES.has(_lineCode(l)) &&
+    /^\s*(CONTADOR|COMPTADOR)|\bBATERI(A|ES|AS)\b/.test(_chkText(l.description));
 }
 function toggleBattery(i) {
   const c = _lineCode(lines[i]);
@@ -3045,7 +3308,7 @@ function renderBuyChecks() {
   box.innerHTML =
     (zero.length ? `<div class="notice warn" style="background:var(--danger-bg);border-color:var(--danger);color:var(--danger);"><b>⛔ ${zero.length} article(s) a preu de compra 0:</b> ${names(zero)}</div>` : '') +
     (bat.length ? `<div class="notice"><b>🔋 ${bat.length} article(s) amb bateria:</b> ${names(bat)}. Sortiran en una comanda de compra a part.</div>` : '') +
-    (unk.length ? `<div class="notice warn">⚠ Comptador(s) que no són a la llista de bateries: ${names(unk)}. Si en porten, marca'ls amb 🔋 a la línia.</div>` : '');
+    (unk.length ? `<div class="notice warn">⚠ Podrien portar bateria i no són a la llista: ${names(unk)}. Si en porten, marca'ls amb 🔋 a la línia.</div>` : '');
 }
 
 // Genera un Excel de compra per proveïdor (mai inclou ports); a Pettinaroli,
@@ -3101,7 +3364,9 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part, battery) {
   compraLines.forEach(l => {
     if (isJCI5) {
       // Preu = preu de venda de la línia; el descompte surt de buyInfo()
-      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, l.unit_price||0, buyInfo(l).dto/100, null]);
+      // (articles sense gamma: preu net amb multiplicador i dto. 0)
+      const b = buyInfo(l);
+      aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, b.rule === 'jci' ? l.unit_price||0 : b.unit||0, b.dto/100, null]);
     } else {
       aoa.push([l.code||'', pettRefOfLine(l), l.description||'', l.quantity||0, getLineBuyPrice(l), null]);
     }
@@ -3121,12 +3386,12 @@ function _exportCompraFile(compraLines, supplier, supplierCode, part, battery) {
       const v = (l.quantity||0) * buyInfo(l).unit;
       ws['G' + r] = { t: 'n', f: `D${r}*E${r}*(1-F${r})`, v: v, z: _XLS_CURRENCY_FMT };
       if (ws['F' + r]) ws['F' + r].z = '0%';
-      if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
+      if (ws['E' + r]) ws['E' + r].z = _XLS_PRICE_FMT;
     } else {
       const buyUnit = getLineBuyPrice(l);
       const v = (l.quantity||0) * buyUnit;
       ws['F' + r] = { t: 'n', f: `D${r}*E${r}`, v: v, z: _XLS_CURRENCY_FMT };
-      if (ws['E' + r]) ws['E' + r].z = _XLS_CURRENCY_FMT;
+      if (ws['E' + r]) ws['E' + r].z = _XLS_PRICE_FMT;
     }
   }
 
@@ -3196,7 +3461,7 @@ function getSupplierCode() {
 function getLineBuyPrice(l) {
   const b = buyInfo(l);
   if (b.unit != null) return b.unit;
-  return (isCC() || isFixedList()) ? 0 : l.unit_price; // mai el preu de venda com a compra en aquests modes
+  return (isCC() || isFixedList() || isJCI() || usesCoef()) ? 0 : l.unit_price; // mai el preu de venda com a compra en aquests modes
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3225,76 +3490,106 @@ function changeKvAuth() {
 // Claus del KV → claus del navegador. pettdb, bellacer i trox: dades que abans eren dins el codi.
 const KV_KEYS = { codes: 'lkn_code_map', history: 'lkn_order_history', clients: 'lkn_client_profiles', tarifa: TARIFA_LS,
   pettdb: PETT_DB_LS, bellacer: 'lkn_bellacer_list', trox: 'lkn_trox_list', bateries: BATTERY_LS };
+// Claus amb canvis locals que encara no són al servidor. Mentre hi siguin, el que hi ha
+// al navegador NO es substitueix pel que digui el servidor.
+const KV_DIRTY_LS = 'lkn_kv_pendents';
+function kvDirty() { try { return JSON.parse(localStorage.getItem(KV_DIRTY_LS) || '{}') || {}; } catch { return {}; } }
+function setKvDirty(k, on) { const d = kvDirty(); if (on) d[k] = 1; else delete d[k]; localStorage.setItem(KV_DIRTY_LS, JSON.stringify(d)); }
+// Ajunta els canvis locals no pujats amb el que hi ha al servidor (el local mana)
+function kvMerge(kvKey, remote, local) {
+  if (remote == null) return local;
+  if (kvKey === 'history' && Array.isArray(remote) && Array.isArray(local)) {
+    const id = o => o._id || [o.date, o.client, o.ref].join('|');
+    const ids = new Set(local.map(id));
+    const when = o => parseInt(o._id, 10) || 0; // l'_id comença per la data en ms
+    return local.concat(remote.filter(o => !ids.has(id(o)))).map((o, i) => [o, i]).sort((a, b) => when(b[0]) - when(a[0]) || a[1] - b[1]).map(x => x[0]);
+  }
+  if (['codes', 'clients', 'bateries'].includes(kvKey)) return { ...remote, ...local };
+  return local; // catàleg, tarifa i llistes: les ha carregat l'usuari, senceres
+}
 const kvSync = {
+  _timer: null, _chain: {},
+  status(text, cls) {
+    const t = document.getElementById('sync-status'), el = document.getElementById('sync-indicator');
+    if (t) t.textContent = text;
+    if (el) el.className = 'api-status' + (cls ? ' ' + cls : '');
+  },
+  // Estat real: només «Connectat» si tot és al servidor
+  refresh() {
+    const n = Object.keys(kvDirty()).length;
+    if (!KV_AUTH) this.status('● Sense clau (clic per entrar-la)');
+    else if (n) this.status('⚠ Canvis sense pujar (' + n + ') · es reintenta');
+    else this.status('● Connectat', 'ok');
+    clearTimeout(this._timer);
+    if (n && KV_AUTH) this._timer = setTimeout(() => this.retry(), 30000);
+  },
+  async retry() { for (const k of Object.keys(kvDirty())) await this.push(k); },
+
   // Carregar totes les dades des de KV al iniciar
   async load() {
-    const indicator = document.getElementById('sync-status');
-    const indicatorEl = document.getElementById('sync-indicator');
-    try {
-      if (!ensureKvAuth()) {
-        if (indicator) indicator.textContent = '● Sense clau (clic per entrar-la)';
-        if (indicatorEl) indicatorEl.className = 'api-status';
-        return;
-      }
-      if (indicator) indicator.textContent = 'Sincronitzant...';
-      let unauthorized = false;
-      const keys = KV_KEYS;
-      for (const [kvKey, lsKey] of Object.entries(keys)) {
-        try {
-          const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
-          if (resp.status === 401) { unauthorized = true; break; }
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.value !== null) {
-              // KV té dades — usar-les (prioritat KV)
-              localStorage.setItem(lsKey, JSON.stringify(data.value));
-            } else {
-              // KV buit — pujar localStorage actual a KV (migració)
-              const local = localStorage.getItem(lsKey);
-              if (local) {
-                await fetch(`${KV_URL}/${kvKey}`, {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
-                  body: local,
-                });
-              }
-            }
-          }
-        } catch (e) { console.warn('KV sync ' + kvKey + ':', e); }
-      }
-      if (unauthorized) {
-        clearKvAuth();
-        if (indicator) indicator.textContent = '● Clau incorrecta (clic per canviar-la)';
-        if (indicatorEl) indicatorEl.className = 'api-status';
-        return;
-      }
-      PETT_DB = loadPettDB(); renderDadesStatus();
-      if (FIXED_CLIENTS[scenario]) renderFixedStatus(scenario);
-      if (indicator) indicator.textContent = '● Sincronitzat';
-      if (indicatorEl) { indicatorEl.className = 'api-status ok'; }
-      setTimeout(() => { if (indicator) indicator.textContent = '● Connectat'; }, 2000);
-    } catch (e) {
-      console.warn('KV sync error:', e);
-      if (indicator) indicator.textContent = '● Offline';
+    if (!ensureKvAuth()) { this.refresh(); return; }
+    this.status('Sincronitzant...');
+    let failed = 0;
+    for (const [kvKey, lsKey] of Object.entries(KV_KEYS)) {
+      try {
+        const resp = await fetch(`${KV_URL}/${kvKey}`, { headers: { 'X-Auth-Token': KV_AUTH } });
+        if (resp.status === 401) {
+          clearKvAuth();
+          this.status('● Clau incorrecta (clic per canviar-la)');
+          return;
+        }
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const remote = (await resp.json()).value;
+        const local = localStorage.getItem(lsKey);
+        if (kvDirty()[kvKey] && local) {
+          // Hi ha canvis locals que no es van poder pujar: s'ajunten i es tornen a pujar
+          localStorage.setItem(lsKey, JSON.stringify(kvMerge(kvKey, remote, JSON.parse(local))));
+          await this.push(kvKey);
+        } else if (remote != null) {
+          localStorage.setItem(lsKey, JSON.stringify(remote)); // prioritat KV
+        } else if (local) {
+          await this.push(kvKey); // KV buit: migració
+        }
+      } catch (e) { failed++; console.warn('KV sync ' + kvKey + ':', e); }
     }
+    PETT_DB = loadPettDB(); renderDadesStatus();
+    if (FIXED_CLIENTS[scenario]) renderFixedStatus(scenario);
+    this.refresh();
+    if (failed) this.status('⚠ Sincronització incompleta (' + failed + ') · dades d\'aquest navegador');
   },
 
-  // Pujar una clau específica a KV (cridar després de cada escriptura)
-  async push(kvKey) {
-    const keyMap = KV_KEYS;
-    const lsKey = keyMap[kvKey];
-    if (!lsKey) return;
-    const data = localStorage.getItem(lsKey);
-    if (!data || !KV_AUTH) return;
-    try {
-      await fetch(`${KV_URL}/${kvKey}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
-        body: data,
-      });
-    } catch (e) { console.warn('KV push ' + kvKey + ':', e); }
+  // Pujar una clau específica a KV (cridar després de cada escriptura). Les pujades
+  // d'una mateixa clau van en fila: una d'antiga no pot trepitjar la nova.
+  push(kvKey) {
+    const lsKey = KV_KEYS[kvKey];
+    if (!lsKey || localStorage.getItem(lsKey) == null) return Promise.resolve(false);
+    setKvDirty(kvKey, true);
+    const run = async () => {
+      const data = localStorage.getItem(lsKey);
+      if (data == null || !KV_AUTH || !kvDirty()[kvKey]) return !kvDirty()[kvKey];
+      let ok = false;
+      try {
+        const resp = await fetch(`${KV_URL}/${kvKey}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Token': KV_AUTH },
+          body: data,
+        });
+        ok = resp.ok;
+        if (!ok) console.warn('KV push ' + kvKey + ': HTTP ' + resp.status);
+      } catch (e) { console.warn('KV push ' + kvKey + ':', e); }
+      if (ok && localStorage.getItem(lsKey) === data) setKvDirty(kvKey, false);
+      this.refresh();
+      return ok;
+    };
+    return (this._chain[kvKey] = (this._chain[kvKey] || Promise.resolve()).then(run, run));
   },
 };
+window.addEventListener('online', () => kvSync.retry());
+// Avisa abans de tancar amb una comanda a mitja validació o amb canvis sense pujar
+window.addEventListener('beforeunload', e => {
+  const mid = lines.length && document.getElementById('step-validate').classList.contains('active');
+  if (mid || (KV_AUTH && Object.keys(kvDirty()).length)) { e.preventDefault(); e.returnValue = ''; }
+});
 
 // Enganxar sync a les funcions existents de desar
 const _origSaveCodeMap = saveCodeMap;
@@ -3308,9 +3603,13 @@ saveClientProfiles = function(p) { _origSaveClientProfiles(p); kvSync.push('clie
 
 // ─── CHECK FOR DUPLICATE ORDER ──────────────────────────
 function isDuplicateOrder(ref, client) {
-  if (!ref) return false;
-  const h = getHistory();
-  return h.some(o => o.ref === ref && (o.client||'').toUpperCase() === (client||'').toUpperCase());
+  // Retorna la comanda anterior o null. «Rev.0» i «Rev.1» són la mateixa comanda, i
+  // «JCI» i «JCI S.L.» el mateix client (es compara la primera paraula del nom).
+  const base = r => _chkKey(String(r || '').replace(/\brev(isi[oó]n?|ision)?[\s.:]*\d+\s*$/i, ''));
+  const who = c => (_chkText(c).match(/[A-Z0-9]+/g) || [''])[0];
+  const b = base(ref);
+  if (!b) return null;
+  return getHistory().find(o => base(o.ref) === b && who(o.client) === who(client)) || null;
 }
 </script>
 </body>

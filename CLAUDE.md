@@ -8,8 +8,9 @@ Eina d'un sol fitxer (`index.html`) que extreu comandes de client en PDF amb IA,
 
 - Tot és a `index.html` (HTML + CSS + JS). No hi ha build ni dependències locals.
 - La IA llegeix els PDF a través del Worker de Cloudflare `lkn-proxy.ffontsere.workers.dev` (la clau de l'API d'Anthropic és al Worker, mai al codi).
+- Una pujada al KV que falla queda marcada a `lkn_kv_pendents` i es reintenta; mentrestant el KV no trepitja les dades locals.
 - Dades compartides (codis, historial, clients, tarifa): `kvSync` → Worker `/kv` amb la capçalera `X-Auth-Token`, sobre el KV `LKN_DATA`.
-- Model: `claude-haiku-4-5-20251001`, amb `cache_control` al system prompt. Aplica sempre `cache_control` als blocs estables (system, documents llargs, eines).
+- Model: sempre l'últim Haiku. `aiModel()` el demana al Worker (`GET /model`, que el consulta a Anthropic un cop al dia); reserva `MODEL_DEFAULT` = `claude-haiku-5-5`. Si el nou rebutja la petició, `callAI()` torna a l'últim que va funcionar. Totes les crides passen per `callAI()`, sense `temperature` ni prefill, amb `cache_control` al system prompt. Aplica sempre `cache_control` als blocs estables (system, documents llargs, eines).
 
 ### Flux principal
 
@@ -45,6 +46,9 @@ Si un canvi toca alguna d'aquestes regles i hi ha dubtes, **pregunta abans de fe
   - Bellacer: 20 € si la venda és < 400 €
   - Trox: sempre 20 €
   - Botó de ports per defecte: 20 € (15 € a JCI)
+- Els ports automàtics de Bellacer i Agent es recalculen en editar (`syncAutoPorts()`), si l'usuari no els ha tocat.
+- **JCI sense gamma amb descompte (51L, 52CET, BF2SE, BF4SE):** la compra és preu net = venda × coeficient de compra (`orderData.coef`), amb dto. 0 a l'Excel. La gamma manté el 5 % o el 6 %.
+- **Abans d'aprovar:** `approvalIssues()` bloqueja (cap article, sense codi, quantitat 0, coeficient no vàlid) o demana confirmació. No s'aplica a Control de costos, que està pendent.
 - **Proveïdor:** a Agent comercial, JCI, Bellacer i Trox sempre és Pettinaroli (2262).
 - **PVP − dto (Agent comercial):** net = PVP × (1 − dto/100), sense arrodonir. Es guarden `_pvp` i `_dto`.
 - **Trox:** el 6032050216 (Actuador A542O2S) se substitueix sempre per V542O2Q001C, a la validació i al validador.
@@ -58,8 +62,9 @@ Si un canvi toca alguna d'aquestes regles i hi ha dubtes, **pregunta abans de fe
 - Codi: REF.FABRICANT abans que CODI.
 - Es permeten línies amb preu 0.
 - Els PDF amb diversos blocs no agreguen línies.
-- La coma és separador de milers (`parseDocNum`, que també corregeix 10000 → 10).
-- Reintents: 5 intents amb backoff exponencial (màxim 15 s) per a `overloaded_error`. Els errors d'autenticació no es reintenten.
+- Coma i punt: la IA decideix comprovant que quantitat × preu quadri amb l'import de la línia. Com a text, "10,000" → 10 (`parseDocNum`). Les quantitats de 1.000 o més són vàlides: **no es divideixen mai** (24/12/2026).
+- `readIssues()` contrasta línies i total amb el PDF. Només avisa, no corregeix. Les línies negatives no s'inclouen, però s'avisen.
+- Reintents: 5 intents amb backoff exponencial (màxim 15 s) per a `overloaded_error`. Els errors d'autenticació i les peticions rebutjades (4xx) no es reintenten, ni tampoc un error en omplir la pantalla.
 
 ## Funcionalitats que han desaparegut altres vegades
 
