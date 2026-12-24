@@ -32,7 +32,7 @@ const MODEL_FALLBACK = 'claude-haiku-5-5';
 const MODEL_TTL = 24 * 60 * 60 * 1000;
 
 // L'últim Haiku actiu que accepta PDF, segons la llista de models d'Anthropic
-export function pickHaiku(models) {
+function pickHaiku(models) {
   const when = m => Date.parse(m.created_at) || 0;
   const ok = (models || []).filter(m =>
     /^claude-haiku-[\w.-]+$/.test(m.id || '') &&
